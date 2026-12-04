@@ -53,7 +53,7 @@ PLUGIN = "conduit_push"
 TOKEN = secrets.token_hex(16)
 READY_TIMEOUT_S = 120
 # What a copy of the plugin leaves out: the relay and mailbox are not plugin code.
-COPY_IGNORE = shutil.ignore_patterns(".git", "node_modules", "relay", "mailbox", "tests", "upstream",
+COPY_IGNORE = shutil.ignore_patterns(".git", ".venv", "node_modules", "relay", "mailbox", "tests", "upstream",
                                      "__pycache__", ".pytest_cache")
 
 
