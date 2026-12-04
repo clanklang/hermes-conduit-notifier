@@ -263,6 +263,18 @@ def test_turning_terminals_off_ends_them_and_refuses_new_ones(client, tmp_path, 
     assert client.post(f"{BASE}/terminals/settings", json={"enabled": "no"}).status_code == 400
 
 
+def test_cloud_terminals_need_their_own_host_flag(client, tmp_path, monkeypatch):
+    path = f"{BASE}/terminals"
+    monkeypatch.setenv("CONDUIT_CLOUD_PROFILE", "1")
+    assert client.get(f"{path}/settings").json()["enabled"] is False
+    assert client.post(f"{path}/settings", json={"enabled": True}).status_code == 403
+    monkeypatch.setenv("CONDUIT_ALLOW_WORKSPACE_PREVIEW", "1")
+    assert client.post(path, json={"root": str(tmp_path)}).status_code == 403
+    monkeypatch.setenv("CONDUIT_ALLOW_TERMINALS", "1")
+    assert client.get(f"{path}/settings").json()["enabled"] is True
+    assert client.post(path, json={"root": str(tmp_path)}).status_code == 200
+
+
 def test_hosted_and_ssh_workspaces_get_no_terminals(client, tmp_path, monkeypatch):
     monkeypatch.setattr(api.workspace, "_managed_boundary", lambda: str(tmp_path))
     hosted = client.post(f"{BASE}/terminals", json={"root": str(tmp_path)})

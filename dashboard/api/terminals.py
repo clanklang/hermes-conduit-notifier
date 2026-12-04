@@ -73,7 +73,11 @@ def _settings_path() -> str:
 
 
 def terminals_enabled() -> bool:
-    """On unless the person turned them off for this Hermes."""
+    return core.host_feature_enabled("TERMINALS") and terminal_preference()
+
+
+def terminal_preference() -> bool:
+    """On unless the person turned terminals off for this Hermes."""
     try:
         with open(_settings_path(), "r", encoding="utf-8") as handle:
             data = json.load(handle)
@@ -233,6 +237,8 @@ async def post_terminal_settings(request: Request, response: Response,
     enabled = body["enabled"]
 
     def op() -> Dict[str, Any]:
+        if enabled:
+            core.require_host_feature("TERMINALS", "Terminal access")
         _save_enabled(enabled)
         if not enabled:
             # Off means off: every open shell ends now.

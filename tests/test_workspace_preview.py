@@ -94,7 +94,7 @@ def free_port():
 @pytest.fixture
 def state(monkeypatch):
     flags = {"enabled": True, "boundary": None}
-    monkeypatch.setattr(api.terminals, "terminals_enabled", lambda: flags["enabled"])
+    monkeypatch.setattr(api.terminals, "terminal_preference", lambda: flags["enabled"])
     monkeypatch.setattr(api.workspace, "_managed_boundary", lambda: flags["boundary"])
     return flags
 
@@ -179,6 +179,19 @@ def test_refusals(client, state, dev_port):
     state["boundary"] = "/srv"
     assert client.get(f"{BASE}/workspace/preview/{dev_port}/").status_code == 403
     assert seen == []
+
+
+def test_cloud_preview_needs_its_own_host_flag(client, state, dev_port, monkeypatch):
+    path = f"{BASE}/workspace/preview/{dev_port}/"
+    monkeypatch.setenv("CONDUIT_CLOUD_PROFILE", "1")
+    assert client.get(path).status_code == 403
+    monkeypatch.setenv("CONDUIT_ALLOW_TERMINALS", "1")
+    assert client.get(path).status_code == 403
+    monkeypatch.setenv("CONDUIT_ALLOW_TERMINALS", "0")
+    monkeypatch.setenv("CONDUIT_ALLOW_WORKSPACE_PREVIEW", "1")
+    assert client.get(path).status_code == 200
+    state["boundary"] = "/srv"
+    assert client.get(path).status_code == 403
 
 
 def test_hop_headers_from_the_page_are_dropped(client, dev_port):

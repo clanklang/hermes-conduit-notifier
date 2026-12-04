@@ -83,8 +83,8 @@ class _Unreachable(Exception):
 
 def _why_not() -> Optional[Tuple[int, str]]:
     """(status, reason) when pages from this host are off, else None."""
-    if not terminals.terminals_enabled():
-        return 403, "Terminals and pages from this host are turned off on this Hermes"
+    if not core.host_feature_enabled("WORKSPACE_PREVIEW", default=terminals.terminal_preference()):
+        return 403, "Pages from this host are turned off on this Hermes"
     try:
         boundary = workspace._managed_boundary()
     except Exception:

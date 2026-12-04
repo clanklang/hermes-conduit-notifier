@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -250,6 +251,41 @@ def test_an_unmanaged_host_reports_no_managed_key(monkeypatch):
     monkeypatch.delenv("CONDUIT_PUSH_MANAGED", raising=False)
     body = _client().get(f"{BASE}/capabilities").json()
     assert "managed" not in body and "managed_by" not in body
+
+
+@pytest.mark.parametrize("name, route", [
+    ("PLUGIN_UPDATE", "/self/update"),
+    ("DASHBOARD_RESTART", "/self/restart"),
+    ("GATEWAY_RESTART", "/self/gateway-work/restart-now"),
+    ("PROFILE_PLUGIN_ENABLE", "/profiles/plugin"),
+    ("CONFIG_UNSET", "/config/unset"),
+])
+def test_cloud_admin_routes_need_independent_host_flags(monkeypatch, name, route):
+    client = _client()
+    monkeypatch.setenv("CONDUIT_CLOUD_PROFILE", "1")
+    monkeypatch.setattr(api.self_update, "start_self_update", lambda *args, **kwargs: {})
+    monkeypatch.setattr(api.self_update, "self_restart", lambda *args: {})
+    monkeypatch.setattr(api.bot_plugin, "_profile_home", lambda name: Path("/unused"))
+    monkeypatch.setattr(api.bot_plugin, "turn_on", lambda *args: None)
+    monkeypatch.setattr(api.config_unset, "unset_config_keys", lambda body: {"removed": []})
+
+    async def plugin_state(*args):
+        return {}
+
+    monkeypatch.setattr(api.bot_plugin, "bot_plugin_state", plugin_state)
+
+    def post(path):
+        return client.post(f"{BASE}{path}", json={"name": "coder", "keys": ["terminal.cwd"]})
+
+    assert post(route).status_code == 403
+    monkeypatch.setenv(f"CONDUIT_ALLOW_{name}", "true")
+    allowed = post(route)
+    assert allowed.status_code == 200, allowed.text
+    for other in ("/self/update", "/self/restart", "/self/gateway-work/restart-now",
+                  "/profiles/plugin", "/config/unset"):
+        if other != route:
+            refused = post(other)
+            assert refused.status_code == 403 and refused.headers["cache-control"] == "no-store"
 
 
 def test_a_managed_host_says_so(monkeypatch):
