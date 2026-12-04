@@ -32,11 +32,9 @@ entry current.
   results the models read, README.md, and the app's briefings and Settings text.
 - Conduit for desktop
   ([hermes-conduit-desktop](https://github.com/kaishi00/hermes-conduit-desktop))
-  reads the same routes and tools the phone does. Each map entry's Desktop app
-  line says whether it has the feature, and the PR's Desktop section says Done
-  (the desktop PR), Not needed (why) or Follow-up (the desktop issue or PR, or
-  the entry whose Desktop app line records the gap); CI fails a PR without
-  one (`.github/workflows/pr-desktop.yml`). Keep the desktop compatible where
+  reads the same routes and tools the phone does. Check the feature map's
+  Desktop app line when a change affects those routes or tools, and note any
+  desktop changes or follow-ups in the PR. Keep the desktop compatible where
   it's cheap, but never hold or narrow a Conduit feature for it.
 
 ## Dashboard routes
@@ -132,17 +130,6 @@ To run them locally (Linux or macOS, about a minute):
 
 ## Fork PRs
 
-Open a PR from a fork as a draft, and mark it ready when you've finished
-pushing. The opencode reviews run on a trusted contributor's PR (the list in
-`.github/workflows/opencode-review.yml`) once it's ready and on every push
-after that, never while it's a draft. Anyone else's fork PR is reviewed after
-a maintainer adds the `run-review` label. CI builds every push, once GitHub
-no longer asks a maintainer to approve a first-time contributor's runs.
-
-## Review labels
-
-A PR labeled `waiting on contributor` is waiting on its author. Push or comment
-on the PR when you've answered it, and a workflow swaps the label for
-`waiting on Eric`, so the maintainer knows it's his turn again. Putting
-`waiting on contributor` back on takes `waiting on Eric` off. A reply inside a
-review thread doesn't count, so also comment on the PR itself or push.
+Open a PR from a fork as a draft if it isn't ready for review. GitHub Actions
+runs the test and Hermes compatibility checks on PRs; GitHub may require a
+maintainer to approve a first-time contributor's runs.
