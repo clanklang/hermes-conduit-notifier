@@ -248,6 +248,30 @@ def test_the_socket_refuses_a_closed_terminal(client):
     assert exc.value.code == api.terminals.CLOSE_GONE
 
 
+@pytest.mark.parametrize("send_input", [False, True], ids=["idle", "input"])
+def test_admin_revocation_closes_an_open_terminal_socket(client, tmp_path, host, host_policy,
+                                                        monkeypatch, send_input):
+    from starlette.websockets import WebSocketDisconnect
+
+    host_policy("cloud", TERMINALS=True)
+    monkeypatch.setattr(api.terminals, "TERMINALS_POLICY_POLL_S", 30 if send_input else 0.01)
+    terminal_id = client.post(f"{BASE}/terminals", json={"root": str(tmp_path)}).json()["terminal"]["id"]
+    terminal = host.get("", terminal_id)
+    writes = []
+    monkeypatch.setattr(terminal, "write", writes.append)
+    with client.websocket_connect(f"{BASE}/terminals/socket?id={terminal_id}") as ws:
+        assert ws.receive_json()["type"] == "hello"
+        host_policy("cloud", TERMINALS=False)
+        if send_input:
+            ws.send_json({"type": "input", "data": "echo test\n"})
+        with pytest.raises(WebSocketDisconnect) as exc:
+            while ws.receive_json()["type"] == "output":
+                pass
+        assert exc.value.code == api.terminals.CLOSE_REFUSED
+    assert not writes
+    assert terminal.exit_code is not None
+
+
 def test_turning_terminals_off_ends_them_and_refuses_new_ones(client, tmp_path, host):
     terminal = client.post(f"{BASE}/terminals", json={"root": str(tmp_path)}).json()["terminal"]
     assert client.get(f"{BASE}/terminals/settings").json()["enabled"] is True

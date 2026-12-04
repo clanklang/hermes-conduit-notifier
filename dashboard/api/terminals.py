@@ -52,6 +52,7 @@ TERMINALS_SETTINGS_FILE = "conduit-terminals.json"
 # client reconnects from the last byte it drew.
 TERMINALS_SOCKET_BACKLOG = 2000
 TERMINALS_MAX_FRAME_CHARS = 128 * 1024
+TERMINALS_POLICY_POLL_S = 1.0
 CLOSE_UNAUTHORIZED, CLOSE_REFUSED, CLOSE_GONE, CLOSE_SLOW, CLOSE_FAILED = 4401, 4403, 4404, 4408, 4500
 _terminals_limiter = core._MintLimiter(TERMINALS_LIMIT, TERMINALS_WINDOW_S,
                                        message="Too many terminal requests; try again shortly")
@@ -61,6 +62,10 @@ _terminals_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cond
 _terminal_input_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="conduit-terminal-input")
 _settings_lock = threading.Lock()
 NO_STORE = {"Cache-Control": "no-store"}
+
+
+class _TerminalRevoked(Exception):
+    pass
 
 
 def _host_module() -> Any:
@@ -298,6 +303,15 @@ async def terminal_socket(ws: WebSocket) -> None:
             loop.call_soon_threadsafe(push, ("data", (chunk, end)))
 
     key, missed, start, end = terminal.watch(viewer, ws.query_params.get("since"))
+
+    def check_host_policy() -> None:
+        if not core.host_feature_enabled("TERMINALS"):
+            raise _TerminalRevoked
+
+    def apply_input(operation, *args) -> None:
+        check_host_policy()
+        operation(*args)
+
     try:
         await ws.send_json({"type": "hello", "terminal": terminal.row(), "start": start, "end": end})
         if missed:
@@ -335,21 +349,33 @@ async def terminal_socket(ws: WebSocket) -> None:
                 if frame.get("type") == "input" and isinstance(frame.get("data"), str):
                     data = frame["data"].encode("utf-8", errors="replace")
                     try:
-                        await loop.run_in_executor(_terminal_input_executor, terminal.write, data)
+                        await loop.run_in_executor(_terminal_input_executor, apply_input, terminal.write, data)
                     except module.TerminalError:
                         if terminal.exit_code is not None:
                             return
                         # A shell that isn't reading drops what was typed; the socket stays.
                 elif frame.get("type") == "resize":
-                    terminal.resize(frame.get("cols"), frame.get("rows"))
+                    await loop.run_in_executor(_terminal_input_executor, apply_input,
+                                               terminal.resize, frame.get("cols"), frame.get("rows"))
 
-        tasks = [asyncio.ensure_future(send()), asyncio.ensure_future(receive())]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        for task in done:
-            with contextlib.suppress(WebSocketDisconnect, asyncio.CancelledError, RuntimeError):
-                task.result()
+        async def watch_policy() -> None:
+            while True:
+                await asyncio.sleep(TERMINALS_POLICY_POLL_S)
+                await asyncio.to_thread(check_host_policy)
+
+        tasks = [asyncio.create_task(coro) for coro in (send(), receive(), watch_policy())]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                with contextlib.suppress(WebSocketDisconnect, asyncio.CancelledError, RuntimeError):
+                    task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    except _TerminalRevoked:
+        await asyncio.to_thread(terminal.close)
+        await refuse(CLOSE_REFUSED, "Terminal access is turned off by the host administrator")
     except WebSocketDisconnect:
         pass
     except Exception as exc:
