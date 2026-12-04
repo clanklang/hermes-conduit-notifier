@@ -236,33 +236,15 @@ def _set_config(path: Path, enabled: bool, speech_url: str) -> None:
     path.write_text(yaml.safe_dump(config))
 
 
-@pytest.fixture(scope="session")
-def dashboard(tmp_path_factory: pytest.TempPathFactory):
-    hermes = _hermes_bin()
-    home = tmp_path_factory.mktemp("hermes-home")
-    managed = tmp_path_factory.mktemp("hermes-managed")
-    (managed / "conduit-policy.json").write_text('{"mode":"personal"}')
-    env = {**os.environ, "HERMES_HOME": str(home), "HERMES_MANAGED_DIR": str(managed),
-           "HERMES_DASHBOARD_SESSION_TOKEN": TOKEN, "NO_COLOR": "1"}
-    for name in ("second", "disabled"):
-        subprocess.run([hermes, "profile", "create", name], env=env, check=True, capture_output=True, timeout=120)
-
-    speech = FakeSpeechServer()
+@contextlib.contextmanager
+def running_dashboard(home: Path, env: dict[str, str], speech: FakeSpeechServer, *, cwd: Path | None = None):
     log_path = home / "dashboard.log"
     log = log_path.open("w")
     proc: Optional[subprocess.Popen] = None
     try:
-        speech.start()
-        shutil.copytree(ROOT, home / "plugins" / PLUGIN, ignore=COPY_IGNORE)
-        _set_config(home / "config.yaml", True, speech.url("launch"))
-        for name in ("second", "disabled"):
-            profile = home / "profiles" / name
-            (profile / "plugins").mkdir(exist_ok=True)
-            _set_config(profile / "config.yaml", name != "disabled", speech.url(name))
-
         port = _free_port()
-        proc = subprocess.Popen([hermes, "dashboard", "--no-open", "--skip-build", "--port", str(port)],
-                                env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen([_hermes_bin(), "dashboard", "--no-open", "--skip-build", "--port", str(port)],
+                                cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         board = Dashboard(port, speech, home)
         deadline = time.monotonic() + READY_TIMEOUT_S
         while True:
@@ -291,9 +273,34 @@ def dashboard(tmp_path_factory: pytest.TempPathFactory):
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(15)
         log.close()
-        speech.stop()
         if os.environ.get("UPSTREAM_CONTRACT_LOG"):
             print(log_path.read_text()[-8000:])
+
+
+@pytest.fixture(scope="session")
+def dashboard(tmp_path_factory: pytest.TempPathFactory):
+    hermes = _hermes_bin()
+    home = tmp_path_factory.mktemp("hermes-home")
+    managed = tmp_path_factory.mktemp("hermes-managed")
+    (managed / "conduit-policy.json").write_text('{"mode":"personal"}')
+    env = {**os.environ, "HERMES_HOME": str(home), "HERMES_MANAGED_DIR": str(managed),
+           "HERMES_DASHBOARD_SESSION_TOKEN": TOKEN, "NO_COLOR": "1"}
+    for name in ("second", "disabled"):
+        subprocess.run([hermes, "profile", "create", name], env=env, check=True, capture_output=True, timeout=120)
+
+    speech = FakeSpeechServer()
+    try:
+        speech.start()
+        shutil.copytree(ROOT, home / "plugins" / PLUGIN, ignore=COPY_IGNORE)
+        _set_config(home / "config.yaml", True, speech.url("launch"))
+        for name in ("second", "disabled"):
+            profile = home / "profiles" / name
+            (profile / "plugins").mkdir(exist_ok=True)
+            _set_config(profile / "config.yaml", name != "disabled", speech.url(name))
+        with running_dashboard(home, env, speech) as board:
+            yield board
+    finally:
+        speech.stop()
 
 
 def _hermes_has(ref: str) -> bool:

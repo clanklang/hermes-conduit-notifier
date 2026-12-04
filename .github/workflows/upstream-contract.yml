@@ -84,11 +84,13 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.refs.outputs.versions) }}
-        suite: [dashboard, gateway, workers]
+        suite: [dashboard, gateway, install, workers]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          # The install lane uses this checkout as an update remote; Git rejects a shallow one.
+          fetch-depth: ${{ matrix.suite != 'install' && 1 || 0 }}
 
       - name: Install uv
         run: python3 -m pip install --quiet uv==0.11.32
@@ -182,7 +184,7 @@ jobs:
           report() { python3 upstream/report.py "$@" --opened "$opened" || { echo "::warning::report failed for $ref"; failed=1; }; }
           while IFS=$'\t' read -r channel ref; do
             missing=false
-            for suite in dashboard gateway workers; do
+            for suite in dashboard gateway install workers; do
               dir="$RUNNER_TEMP/results/contract-$channel-$suite"
               if [ -f "$dir/junit.xml" ]; then
                 report "$dir/junit.xml" --ref "$ref" --run-url "$RUN_URL" --changed "$dir/changed.txt"
