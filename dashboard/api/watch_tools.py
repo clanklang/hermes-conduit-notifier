@@ -1210,8 +1210,6 @@ def open_watch_grant(body: Any, *, profile: Optional[str], ticket_home: Optional
     audio = body.get("audio", False)
     if not isinstance(audio, bool):
         raise core.TokenError(400, "audio must be true or false")
-    if audio and not watch_audio._watch_audio_client_available():
-        raise core.TokenError(501, "Watch audio needs the websockets package on this host")
     carry_from = body.get("carry_jobs_from")
     if carry_from is not None and (not isinstance(carry_from, str) or not _WATCH_ID.match(carry_from)):
         raise core.TokenError(400, "carry_jobs_from must be a grant id")
@@ -1268,6 +1266,8 @@ def open_watch_grant(body: Any, *, profile: Optional[str], ticket_home: Optional
     relay_urls = pairing._relay_urls()
     try:
         relay_urls.check_request_url(relay_url)
+        if audio:
+            watch_audio._watch_audio_client(relay_urls.restricted_relay(relay_url))
     except relay_urls.RelayURLError as exc:
         raise core.TokenError(409, str(exc))
     _watch_grant_limiter.acquire(core._limiter_key(profile))

@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import socket
+import sys
 import time
 import types
 
@@ -515,6 +516,28 @@ def test_gpt_live_is_left_out_until_its_runtime_is_ready(tmp_path, monkeypatch, 
     grant = api.watch_tools.open_watch_grant({"tools": ["web_search"], "audio": True}, profile=None, path=_pairing(tmp_path),
                                  relay=GrantRelay(), start=lambda g: None, start_audio=lambda g: None)
     assert grant["audio"]["engines"] == ["grok"]
+
+
+def test_legacy_websockets_only_support_personal_audio_grants(tmp_path, monkeypatch, fresh_grants, host_policy):
+    import websockets
+    import websockets.legacy.client
+
+    monkeypatch.setattr(websockets, "connect", websockets.legacy.client.connect)
+    monkeypatch.setitem(sys.modules, "websockets.asyncio.client", None)
+    relay = GrantRelay()
+    starts = []
+    request = {"tools": ["web_search"], "audio": True}
+    kwargs = {"profile": None, "path": _pairing(tmp_path), "relay": relay,
+              "start": starts.append, "start_audio": starts.append}
+    host_policy("cloud", relay_allowlist=["https://relay.example"])
+    with pytest.raises(api.core.TokenError, match="Cloud Watch audio needs websockets 13 or newer") as raised:
+        api.watch_tools.open_watch_grant(request, **kwargs)
+    assert raised.value.status == 501
+    assert relay.requests == starts == api.watch_tools._watch_grants.all() == []
+
+    host_policy("personal")
+    assert api.watch_tools.open_watch_grant(request, **kwargs)["audio"]
+    assert len(relay.requests) == 1 and len(starts) == 2
 
 
 def test_a_relay_without_watch_audio_refuses_the_grant_and_closes_it_there(tmp_path, monkeypatch, fresh_grants):

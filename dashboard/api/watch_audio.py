@@ -1087,12 +1087,22 @@ def _watch_audio_ws_url(relay_url: str, grant_id: str, side: str) -> str:
     return f"{base}/v1/watch-audio/{grant_id}/{side}"
 
 
-def _watch_audio_client_available() -> bool:
+def _watch_audio_client(restricted: bool) -> Tuple[Callable[..., Any], str, type[Exception], Callable[[Any], int]]:
     try:
-        import websockets  # noqa: F401
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import InvalidStatus
+
+        return connect, "additional_headers", InvalidStatus, lambda exc: int(getattr(exc.response, "status_code", 0) or 0)
     except ImportError:
-        return False
-    return True
+        if restricted:
+            raise core.TokenError(501, "Cloud Watch audio needs websockets 13 or newer") from None
+    try:
+        from websockets import connect as legacy_connect
+        from websockets.exceptions import InvalidStatusCode
+
+        return legacy_connect, "extra_headers", InvalidStatusCode, lambda exc: int(getattr(exc, "status_code", 0) or 0)
+    except ImportError:
+        raise core.TokenError(501, "Watch audio needs the websockets package on this host") from None
 
 
 async def _connect_watch_audio_relay(url: str, credential: str) -> Any:
@@ -1101,25 +1111,8 @@ async def _connect_watch_audio_relay(url: str, credential: str) -> Any:
     relay_url = "http" + url[2:]
     rules.check_request_url(relay_url)
     restricted = rules.restricted_relay(relay_url)
-    headers = {"Authorization": f"Bearer {credential}"}
-    # Each client has its own refusal: InvalidStatus from the new one,
-    # InvalidStatusCode from the legacy one.
-    try:
-        from websockets.asyncio.client import connect
-        from websockets.exceptions import InvalidStatus as Refused
-        kwargs: Dict[str, Any] = {"additional_headers": headers}
-
-        def status_of(exc: Any) -> int:
-            return int(getattr(exc.response, "status_code", 0) or 0)
-    except ImportError:  # websockets < 13
-        if restricted:
-            raise rules.RelayURLError("Public relay sockets require a newer websockets client.") from None
-        from websockets import connect  # type: ignore[no-redef]
-        from websockets.exceptions import InvalidStatusCode as Refused  # type: ignore[no-redef]
-        kwargs = {"extra_headers": headers}
-
-        def status_of(exc: Any) -> int:
-            return int(getattr(exc, "status_code", 0) or 0)
+    connect, header_arg, refused, status_of = _watch_audio_client(restricted)
+    kwargs: Dict[str, Any] = {header_arg: {"Authorization": f"Bearer {credential}"}}
     if not restricted:
         kwargs.update(core._proxy_websocket_kwargs(url, connect))
     sock = None
@@ -1132,7 +1125,7 @@ async def _connect_watch_audio_relay(url: str, credential: str) -> Any:
             kwargs.update(sock=sock, server_hostname=parts.hostname)
         return await connect(url, max_size=WATCH_AUDIO_MAX_MESSAGE_BYTES, open_timeout=WATCH_AUDIO_RELAY_TIMEOUT_S,
                              compression=None, **kwargs)
-    except Refused as exc:
+    except refused as exc:
         raise WatchAudioRelayRefused(status_of(exc))
     except BaseException:
         if sock is not None:
