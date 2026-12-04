@@ -31,13 +31,14 @@ spec = importlib.util.spec_from_file_location("conduit_push", root / "__init__.p
 package = importlib.util.module_from_spec(spec)
 sys.modules["conduit_push"] = package
 spec.loader.exec_module(package)
+from conduit_push import plugin_hooks
 from gateway.session_finite import finite_turn_scope
 
-answers = {"env": package._automation_turn("cli")}
+answers = {"env": plugin_hooks._automation_turn("cli")}
 with finite_turn_scope(True):
-    answers["gateway one-shot"] = package._automation_turn("local")
+    answers["gateway one-shot"] = plugin_hooks._automation_turn("local")
 with finite_turn_scope(False):
-    answers["gateway chat"] = package._automation_turn("local")
+    answers["gateway chat"] = plugin_hooks._automation_turn("local")
 print(json.dumps(answers))
 """
 
@@ -82,7 +83,7 @@ spec = importlib.util.spec_from_file_location("conduit_push", root / "__init__.p
 package = importlib.util.module_from_spec(spec)
 sys.modules["conduit_push"] = package
 spec.loader.exec_module(package)
-from conduit_push import hermes_store
+from conduit_push import hermes_store, plugin_hooks
 
 db = hermes_store.open_store(home)
 try:
@@ -90,7 +91,7 @@ try:
     db.ensure_session("chat-1", "tui")
 finally:
     db.close()
-print(json.dumps({sid: package._automation_turn("local", sid) for sid in ("worker-1", "chat-1", "unstored")}))
+print(json.dumps({sid: plugin_hooks._automation_turn("local", sid) for sid in ("worker-1", "chat-1", "unstored")}))
 """
 
 
