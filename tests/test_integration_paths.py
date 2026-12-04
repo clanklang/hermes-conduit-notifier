@@ -205,6 +205,21 @@ def test_thin_root_entrypoint_registers_and_unloads(
             assert ("pre_tool_call", module._pre_tool_call) in hooks
             assert unloads == [module._unload]
             assert skills and all(path.is_file() for _, path in skills)
+            hooks_mod = sys.modules[f"{name}.plugin_hooks"]
+            events_mod = sys.modules[f"{name}.events"]
+            cron_mod = sys.modules[f"{name}.cron_bot_chat"]
+            monkeypatch.setattr(
+                hooks_mod,
+                "_compaction_ancestors",
+                lambda sid: ["s1", "s0"] if sid == "s2" else [],
+            )
+            assert events_mod.chat_root("s2") == "s0"
+            monkeypatch.setattr(hooks_mod, "_job_runs", {"job-1": "run-latest"})
+            monkeypatch.setattr(hooks_mod, "_run_chats", {"cron:job-1:exec-1": "run-exec-1"})
+            assert cron_mod._run_chat({"id": "job-1", "execution_id": "exec-1"}) == "run-exec-1"
+            assert cron_mod._run_chat({"id": "job-1"}) == "run-latest"
+            monkeypatch.setattr(hooks_mod, "_current_profile", lambda: "custom-profile")
+            assert cron_mod._load_profile() == "custom-profile"
         finally:
             for fn in unloads:
                 fn()

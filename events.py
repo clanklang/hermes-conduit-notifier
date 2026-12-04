@@ -264,7 +264,7 @@ def chat_root(session_id: str) -> str:
     """The first session of the chat ``session_id`` continues through
     compression; empty when it continues none, or the store can't be read."""
     try:
-        from . import _compaction_ancestors
+        from .plugin_hooks import _compaction_ancestors
         ancestors = _compaction_ancestors(session_id)
     except Exception:  # noqa: BLE001 — the push goes, threaded by its own session
         return ""

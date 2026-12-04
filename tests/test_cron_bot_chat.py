@@ -170,11 +170,20 @@ def _sent(monkeypatch):
     return sent
 
 
+def _hooks(monkeypatch):
+    hooks = sys.modules.get("conduit_push.plugin_hooks")
+    if hooks is None:
+        hooks = types.ModuleType("conduit_push.plugin_hooks")
+        monkeypatch.setitem(sys.modules, "conduit_push.plugin_hooks", hooks)
+    return hooks
+
+
 def _run_chats(monkeypatch, **chats):
-    """The entry module's record of each job's newest run chat (a run's own turn fills it)."""
-    monkeypatch.setattr(sys.modules["conduit_push"], "_job_runs", dict(chats), raising=False)
+    """The hook module's record of each job's newest run chat (a run's own turn fills it)."""
+    hooks = _hooks(monkeypatch)
+    monkeypatch.setattr(hooks, "_job_runs", dict(chats), raising=False)
     # And each run's own, by its task id: JOB's execution is run-7.
-    monkeypatch.setattr(sys.modules["conduit_push"], "_run_chats",
+    monkeypatch.setattr(hooks, "_run_chats",
                         {f"cron:{job}:run-7": chat for job, chat in chats.items()}, raising=False)
 
 
@@ -222,8 +231,9 @@ def test_an_unlanded_report_opens_its_own_runs_chat_not_a_newer_runs(hermes, mon
     # the job may end meanwhile. The push opens the chat of the run it reports.
     sent = _sent(monkeypatch)
     _job_reader(monkeypatch)
-    monkeypatch.setattr(sys.modules["conduit_push"], "_job_runs", {JOB["id"]: "local-run-newer"}, raising=False)
-    monkeypatch.setattr(sys.modules["conduit_push"], "_run_chats",
+    hooks = _hooks(monkeypatch)
+    monkeypatch.setattr(hooks, "_job_runs", {JOB["id"]: "local-run-newer"}, raising=False)
+    monkeypatch.setattr(hooks, "_run_chats",
                         {f"cron:{JOB['id']}:run-7": "local-run-1", f"cron:{JOB['id']}:run-8": "local-run-newer"},
                         raising=False)
     assert cron_bot_chat.install()
@@ -430,7 +440,7 @@ def test_a_mute_on_a_pre_compaction_session_holds_the_notes_push_too(hermes, mon
     _job_reader(monkeypatch)
     # The ancestor walk lives in the entry module (a copy reads it from there);
     # the test hands the chat one ancestor, the way Hermes' store would.
-    monkeypatch.setattr(sys.modules["conduit_push"], "_compaction_ancestors",
+    monkeypatch.setattr(_hooks(monkeypatch), "_compaction_ancestors",
                         lambda chat_id: ["old-session"], raising=False)
     assert cron_bot_chat.install()
     ChatMute.ChatMuteStore(hermes.home).set_mute(["old-session"], None)
@@ -644,9 +654,9 @@ def test_markers_directives_and_quote_marks_keep_the_reference_whole():
 def test_a_delivery_names_the_profile_the_entry_module_reads(monkeypatch):
     # The primary branch of _load_profile (issue 1088): the plugin's entry module's _current_profile,
     # the home the delivery runs in, never this copy's own guess.
-    package = sys.modules["conduit_push"]
-    monkeypatch.setattr(package, "_current_profile", lambda: "yelan", raising=False)
+    hooks = _hooks(monkeypatch)
+    monkeypatch.setattr(hooks, "_current_profile", lambda: "yelan", raising=False)
     assert cron_bot_chat._load_profile() == "yelan"
-    # A copy loaded without the entry module reads it from the home.
-    monkeypatch.delattr(package, "_current_profile")
+    # A copy loaded without the hook module reads it from the home.
+    monkeypatch.delattr(hooks, "_current_profile")
     assert cron_bot_chat._load_profile() == importlib.import_module("conduit_push.session_titles").current_profile()
