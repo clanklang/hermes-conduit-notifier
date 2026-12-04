@@ -6456,16 +6456,23 @@ The static site source lives in [`docs/`](docs/).
 
 ## Development
 
-The runtime uses only the Python standard library plus Hermes APIs. CI ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs the plugin, relay and mailbox tests on every PR and every push to main (the Pulse persona suite only when Pulse changes, and daily). To run them locally:
+The runtime uses only the Python standard library plus Hermes APIs. CI runs
+the fast Python checks, integration shards, relay and mailbox on every PR
+and push to main, and the real-Hermes release contract on every PR. Pulse
+personas run when their inputs change and nightly.
 
 ```bash
-pip install -r tests/requirements.txt
-python -m pytest --rootdir=tests tests -n auto --dist worksteal
+uv sync --project dev --locked
+uv run --project dev --locked ruff check
+uv run --project dev --locked ruff format --check
+uv run --project dev --locked ty check --python dev/.venv
+uv run --project dev --locked python dev/test_lanes.py unit -q -n 4 --dist worksteal
 (cd relay && npm test)
 (cd mailbox && npm test)
 ```
 
-Working on a feature with siblings in the app (a voice mode, the Watch, CarPlay)? See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md#tests) for the integration, persona
+and real-Hermes commands, and for guidance on changes that also touch the app.
 
 ## License
 

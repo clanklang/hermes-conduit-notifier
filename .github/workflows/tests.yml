@@ -5,11 +5,8 @@ name: Tests
 # could merge with a failing test, or with a plugin version another PR had
 # already taken on main (two PRs shipped 0.51.5, two 0.62.4).
 
-# The plugin tests run in parallel (pytest-xdist; worksteal, so one slow file
-# doesn't hold a worker while the others idle). The Pulse persona suite
-# (tests/test_pulse_personas.py, about 8 minutes of simulations) runs in its
-# own job: daily, on demand, and on a PR or push that changes Pulse
-# (Eric, 2026-11-02).
+# The Pulse simulations run separately: daily, on demand and when their
+# inputs change. The remaining Python test files are assigned in dev/test_lanes.py.
 
 on:
   pull_request:
@@ -26,23 +23,58 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.13.12"
+
 jobs:
-  plugin:
-    name: Plugin
-    # The daily run is the persona suite's alone.
+  fast:
+    name: Fast
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: tests/requirements.txt
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: dev/uv.lock
+
+      - name: Install the locked development environment
+        run: uv sync --project dev --locked
+
+      - name: Check dependency pins, lint, format and types
+        run: |
+          uv run --project dev --locked python dev/test_lanes.py check-pins
+          uv run --project dev --locked ruff check
+          uv run --project dev --locked ruff format --check
+          uv run --project dev --locked ty check --python dev/.venv
+
+      - name: Run unit tests (including the changelog check)
+        run: uv run --project dev --locked python dev/test_lanes.py unit -q -n 4 --dist worksteal
+
+  integration:
+    name: Integration ${{ matrix.shard }}
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: dev/uv.lock
 
       - uses: actions/setup-node@v5
         with:
@@ -50,21 +82,12 @@ jobs:
           # Node 22.13 or later; without it they skip.
           node-version: "22"
 
-      - name: Install the test dependencies
-        # Hermes provides these at runtime. aiortc and av stay out, so their
-        # tests skip, as they do in a cloud session.
-        run: python -m pip install -r tests/requirements.txt
-
-      - name: Plugin version is free and in the changelog
-        # A pull_request run tests the PR merged into main, so a version main
-        # already has shows up here as a second CHANGELOG.md entry for it.
-        run: python -m pytest --rootdir=tests tests/test_changelog.py -q
-
-      - name: Run the plugin tests
+      - name: Run the integration shard
+        env:
+          SHARD: ${{ matrix.shard }}
         run: >-
-          python -m pytest --rootdir=tests tests -q
-          -n auto --dist worksteal
-          --ignore=tests/test_pulse_personas.py
+          uv run --project dev --locked python dev/test_lanes.py "integration-$SHARD"
+          -q -n 4 --dist worksteal
 
   personas:
     name: Pulse personas
@@ -79,11 +102,9 @@ jobs:
           fetch-depth: 2
 
       - name: Does the change touch Pulse
-        # Any pulse*.py, a Pulse test, the shared fixtures, the test
-        # requirements or this workflow. Fails closed: a diff it can't read
-        # runs the suite. A change elsewhere that breaks it shows up in the
-        # daily run. A push counts every commit it brought (from the commit
-        # it replaced), and a push with no earlier commit runs the suite.
+        # Include all plugin Python paths: Pulse imports other features and
+        # hashes every sibling Python file. Test fixtures and tooling also
+        # count. A missing diff runs the suite instead of silently skipping.
         id: pulse
         env:
           EVENT: ${{ github.event_name }}
@@ -98,32 +119,24 @@ jobs:
             && git fetch --no-tags --depth=1 origin "$BEFORE"; then
             base=$BEFORE
           fi
-          if [ -n "$base" ]; then
-            if changed=$(git -c core.quotePath=false diff --name-only "$base" HEAD) && [ -n "$changed" ] \
-              && ! printf '%s\n' "$changed" \
-                | grep -E '(^|/)pulse[^/]*\.py$|^tests/test_pulse[^/]*\.py$|^tests/conftest\.py$|^tests/requirements\.txt$|^\.github/workflows/tests\.yml$' >/dev/null; then
-              run=false
-            fi
+          if [ -n "$base" ] && git diff --quiet --no-renames "$base" HEAD -- \
+            '*.py' tests/ dev/ plugin.yaml requirements-runtime.txt .github/workflows/tests.yml; then
+            run=false
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "- persona suite: \`$run\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         if: steps.pulse.outputs.run == 'true'
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: tests/requirements.txt
-
-      - name: Install the test dependencies
-        if: steps.pulse.outputs.run == 'true'
-        run: python -m pip install -r tests/requirements.txt
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: dev/uv.lock
 
       - name: Run the persona suite
         if: steps.pulse.outputs.run == 'true'
         run: >-
-          python -m pytest --rootdir=tests tests/test_pulse_personas.py -q
-          -n auto --dist worksteal
+          uv run --project dev --locked python dev/test_lanes.py personas -q -n 4 --dist worksteal
 
   relay:
     name: Relay
@@ -168,3 +181,18 @@ jobs:
 
       - name: Run the mailbox tests
         run: npm test
+
+  required:
+    name: Tests required
+    needs: [fast, integration, relay, mailbox, personas]
+    if: ${{ always() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            test "$result" = success || exit 1
+          done

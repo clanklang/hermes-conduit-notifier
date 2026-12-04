@@ -158,10 +158,10 @@ def noticed(home: Path, ref: str, *, words: bool = False) -> None:
         else:
             state["fails"] = 0  # a new line makes the next read a fresh one, with retries of its own
             if state["timer"] is None:
-                _start_timer(Path(home), state)
+                _start_timer(Path(home), state, BATCH_S)
 
 
-def _start_timer(home: Path, state: dict, delay: float = BATCH_S) -> None:
+def _start_timer(home: Path, state: dict, delay: float) -> None:
     timer = threading.Timer(delay, _run, args=(home,))
     timer.daemon = True
     state["timer"] = timer

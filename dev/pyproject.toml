@@ -1,0 +1,25 @@
+[project]
+name = "hermes-conduit-notifier-dev"
+version = "0.0.0"
+requires-python = ">=3.13,<3.14"
+
+[tool.uv]
+package = false
+default-groups = ["test", "lint", "type"]
+
+[dependency-groups]
+test = [
+    "cryptography==50.0.2",
+    "psutil==7.2.2",
+    "pyyaml==6.0.3",
+    "websockets==17.3",
+    "pytest==9.1.1",
+    "pytest-xdist==3.8.0",
+    "fastapi==0.162.7",
+    # FastAPI 0.162 still uses the pre-1.46 positional logger API.
+    "opentelemetry-api==1.45.3",
+    "httpx==0.28.1",
+    "jsonschema==4.26.0",
+]
+lint = ["ruff"]
+type = ["ty"]

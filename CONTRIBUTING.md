@@ -84,17 +84,34 @@ before merging. CI fails a PR whose version main already has.
 
 ## Tests
 
-CI (`.github/workflows/tests.yml`) runs all three suites on every PR and every
-push to main, the plugin's in parallel. The Pulse persona suite
-(`tests/test_pulse_personas.py`, about 8 minutes of simulations) runs in a job
-of its own, on a change to a `pulse*.py`, a Pulse test, `tests/conftest.py`,
-the test requirements or the workflow, and daily (Eric, 2026-11-02). To run
-them locally:
+Install uv and Node 22.13 or later (the relay and mailbox integration tests
+need Node). From the checkout root:
 
-    pip install -r tests/requirements.txt
-    python -m pytest --rootdir=tests tests -n auto --dist worksteal
+    uv sync --project dev --locked
+    uv run --project dev --locked python dev/test_lanes.py check-pins
+    uv run --project dev --locked ruff check
+    uv run --project dev --locked ruff format --check
+    uv run --project dev --locked ty check --python dev/.venv
+    uv run --project dev --locked python dev/test_lanes.py unit -q -n 4 --dist worksteal
+    for shard in 1 2 3; do
+        uv run --project dev --locked python dev/test_lanes.py "integration-$shard" -q -n 4 --dist worksteal
+    done
+    uv run --project dev --locked python dev/test_lanes.py personas -q -n 4 --dist worksteal
     (cd relay && npm test)
     (cd mailbox && npm test)
+
+The dev lock uses Python 3.13 and does not install the plugin as a package.
+Ruff and ty initially check the lane runner only; they do not require a
+repo-wide cleanup. When changing a runtime pin, update the matching entry
+in `dev/pyproject.toml` and regenerate the lock with `uv lock --project dev`.
+
+Fast (including the changelog), three integration shards, Relay and Mailbox
+run on every PR and push to main. New plugin test files default to the unit
+lane; assign slower or service-dependent files to a shard in
+`dev/test_lanes.py`. Pulse personas run on changes to Python sources, test
+fixtures, dev tooling, and other inputs listed in the workflow, and nightly
+or on demand. To inspect a lane's test IDs, use `--collect-only -q`
+in place of the execution flags above.
 
 ## Upstream contract
 
@@ -123,13 +140,21 @@ hold the update, a README example included.
   for a person to read. Run it on a test host after changing the watch, the
   board or the coordination rules; its docstring has the command.
 
-To run them locally (Linux or macOS, about a minute):
+The contract runs in three parallel lanes in Hermes's own environment:
+dashboard (including the full install scan), gateway and workers.
+Locally (Linux or macOS), install the release or canary you want to check:
 
-    upstream/install-hermes.sh v0.22.5 /tmp/hermes
-    HERMES_BIN=/tmp/hermes/.venv/bin/hermes /tmp/hermes/.venv/bin/python -m pytest --rootdir=upstream upstream
+    ref=v0.23.6
+    upstream/install-hermes.sh "$ref" /tmp/hermes
+    for lane in dashboard gateway workers; do
+        HERMES_REF="$ref" HERMES_BIN=/tmp/hermes/.venv/bin/hermes \
+            /tmp/hermes/.venv/bin/python dev/test_lanes.py "$lane" -rfEsxX -p no:cacheprovider
+    done
 
 ## Fork PRs
 
 Open a PR from a fork as a draft if it isn't ready for review. GitHub Actions
 runs the test and Hermes compatibility checks on PRs; GitHub may require a
 maintainer to approve a first-time contributor's runs.
+Maintain branch protection with the stable `Tests required` and
+`Hermes contract required` checks.

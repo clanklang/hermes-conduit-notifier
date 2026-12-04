@@ -7,6 +7,7 @@ mailbox that carries an envelope as it's sent, or holds or loses it when a test 
 test_two_loads_run_one_server runs over the real mailbox.
 """
 import dataclasses
+import functools
 import http.client
 import importlib
 import itertools
@@ -111,6 +112,14 @@ def hermes():
     fake = FakeHermes()
     yield fake
     fake.close()
+
+
+@pytest.fixture(autouse=True)
+def bridge_shutdown_poll(monkeypatch):
+    monkeypatch.setattr(
+        home_module._Server, "serve_forever",
+        functools.partialmethod(home_module._Server.serve_forever, poll_interval=0.01),
+    )
 
 
 def _home(side, **changes):

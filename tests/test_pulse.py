@@ -3452,7 +3452,7 @@ def test_pulse_calls_send_their_replys_shape_never_json_mode(remembering):
 def test_pulse_reply_schemas_take_the_replies_the_parsers_take():
     # Hermes checks a reply against its schema (with jsonschema installed): a
     # schema tighter than the parser would fail a reply Pulse used to take.
-    import jsonschema  # tests/requirements.txt: Hermes checks replies with it
+    import jsonschema  # Hermes checks replies with it
     followup = sys.modules["conduit_push.pulse_followup"]
     ahead = sys.modules["conduit_push.pulse_ahead"]
     taken = [

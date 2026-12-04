@@ -7,7 +7,7 @@
 # environment (`uv sync --frozen`), the way its developers run it. The web UI
 # is not built: the tests only talk to the API, and `hermes dashboard
 # --skip-build` serves whatever dist it finds, so a stub page stands in.
-# pytest and PyYAML (tests/requirements.txt's versions) go into Hermes' own
+# pytest and PyYAML (the dev/test group's versions) go into Hermes' own
 # environment, because the tests start the
 # dashboard with that Python and import nothing else. The websocket client
 # comes from Hermes' own lock, so it is checked rather than pinned over it.
