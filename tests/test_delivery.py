@@ -122,7 +122,7 @@ def paired(tmp_path, monkeypatch):
         relay = _Relay(statuses, meta)
         relays.append(relay)
         state = {"credential": "inst.gw.secret", "installation_id": "inst", "gateway_id": "gw",
-                 "gateway_name": "box", "relay_url": relay.url}
+                 "gateway_name": "box", "relay_url": relay.url, "redact_key": "delivery-test-key"}
         state.update(extra)
         client.save_state(state)
         return relay
@@ -140,6 +140,10 @@ def _deliver(event):
 
 def _event():
     return {"event_id": "response:0123456789abcdef", "type": "response.ready", "title": "Hermes", "body": "Done."}
+
+
+def _wire_id(event):
+    return client._rekeyed(event, "delivery-test-key")["event_id"]
 
 
 @pytest.mark.parametrize("encrypted", [False, True], ids=["plain", "encrypted"])
@@ -561,7 +565,7 @@ def _exit_right_after_enqueue(paired, tmp_path, delay, drain=3.0, load="loaded")
 @pytest.mark.parametrize("load", ["loaded", "enabled-again"])
 def test_a_process_that_exits_right_after_queueing_still_sends_it(paired, tmp_path, load):
     relay = _exit_right_after_enqueue(paired, tmp_path, 0.5, load=load)
-    assert relay.event_ids == ["response:0123456789abcdef"]
+    assert relay.event_ids == [_wire_id(_event())]
 
 
 def test_the_wait_at_exit_is_bounded(paired, tmp_path):
@@ -601,7 +605,7 @@ def test_a_relay_that_doesnt_take_room_invites_isnt_sent_one(paired, caplog):
     assert relay.event_ids == []
     assert "the relay doesn't take it yet" in caplog.text
     _deliver(_event())
-    assert relay.event_ids == [_event()["event_id"]], "other events don't ask"
+    assert relay.event_ids == [_wire_id(_event())], "other events don't ask"
     assert relay.meta_reads == [True]
 
 
@@ -618,7 +622,7 @@ def test_a_relay_that_refuses_the_read_takes_none_and_nothing_is_paused_or_marke
     assert "relay_rejected_at" not in state and "relay_blocked_at" not in state
     assert not client.notifications_paused()
     _deliver(_event())
-    assert relay.event_ids == [_event()["event_id"]]
+    assert relay.event_ids == [_wire_id(_event())]
 
 
 @pytest.mark.parametrize("failure", [503, 429])
@@ -629,7 +633,7 @@ def test_a_read_that_fails_on_the_way_is_tried_again(paired, failure, caplog):
         _deliver(_invite())
 
     assert relay.meta_reads == [True, True]
-    assert relay.event_ids == [_invite()["event_id"]]
+    assert relay.event_ids == [_wire_id(_invite())]
     # The failed read was a round trip to the relay too: the trace counts it.
     assert "will be retried (try 1)" in caplog.text
     assert "try 2" in [r.getMessage() for r in caplog.records if "Conduit relay took" in r.getMessage()][0]
@@ -654,7 +658,7 @@ def test_each_pairing_reads_what_its_relay_takes(paired):
     _deliver(_invite(2))
 
     assert old.event_ids == [] and len(new.meta_reads) == 1
-    assert new.event_ids == [_invite(2)["event_id"]]
+    assert new.event_ids == [_wire_id(_invite(2))]
 
 
 # --- Notifier issue 834 ----------------------------------------------------------

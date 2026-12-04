@@ -925,7 +925,16 @@ def test_user_agent_derives_from_the_plugin_version():
     assert loop.client.PLUGIN_VERSION == manifest
 
 
-def test_send_now_redacts_only_when_the_profile_opts_in(monkeypatch, tmp_path):
+@pytest.fixture
+def provisioned_pairing():
+    e2e = loop.client.e2e
+    return {
+        "relay_url": "https://relay", "credential": "x", "installation_id": "inst", "gateway_id": "gw",
+        "e2e": {"kid": "0123456789abcdef0123456789abcdef", "secret": e2e.b64u(bytes(range(32)))},
+    }
+
+
+def test_send_now_redacts_only_when_the_profile_opts_in(monkeypatch, tmp_path, provisioned_pairing):
     client = loop.client
     sent = []
     monkeypatch.setattr(client, "request_json", lambda url, **kwargs: sent.append(kwargs["payload"]) or {})
@@ -933,16 +942,18 @@ def test_send_now_redacts_only_when_the_profile_opts_in(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
     event = {"event_id": "approval:12345678", "type": "approval.needed", "body": "Run rm -rf build"}
 
-    monkeypatch.setattr(client, "load_state", lambda: {"relay_url": "https://relay", "credential": "x"})
+    monkeypatch.setattr(client, "load_state", lambda: provisioned_pairing)
     client.send_now(event)
-    monkeypatch.setattr(client, "load_state", lambda: {"relay_url": "https://relay", "credential": "x", "redact_content": True})
+    monkeypatch.setattr(client, "load_state", lambda: {**provisioned_pairing, "redact_content": True})
     client.send_now(event)
 
-    assert sent[0]["body"] == "Run rm -rf build"
-    assert "body" not in sent[1]
+    keys = client.e2e.keys_from_state(provisioned_pairing)
+    unredacted, redacted = (client.e2e.open_event(item, keys, installation_id="inst", gateway_id="gw") for item in sent)
+    assert unredacted["body"] == "Run rm -rf build"
+    assert "body" not in redacted
 
 
-def test_enqueued_events_are_redacted_once_on_delivery(monkeypatch, tmp_path):
+def test_enqueued_events_are_redacted_once_on_delivery(monkeypatch, tmp_path, provisioned_pairing):
     # Other tests replace loop.client.enqueue with a fake for good, so load a
     # private copy of the real client module to exercise the real queue.
     spec = importlib.util.spec_from_file_location("conduit_push._client_under_test", ROOT / "client.py")
@@ -951,7 +962,7 @@ def test_enqueued_events_are_redacted_once_on_delivery(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
     sent = []
     monkeypatch.setattr(client, "request_json", lambda url, **kwargs: sent.append(kwargs["payload"]) or {})
-    monkeypatch.setattr(client, "load_state", lambda: {"relay_url": "https://relay", "credential": "x", "redact_content": True})
+    monkeypatch.setattr(client, "load_state", lambda: {**provisioned_pairing, "redact_content": True})
     event = {
         "event_id": "input:12345678",
         "type": "input.needed",
@@ -965,7 +976,10 @@ def test_enqueued_events_are_redacted_once_on_delivery(monkeypatch, tmp_path):
     assert len(sent) == 1
     assert "body" not in sent[0]
     assert "Deploy to prod?" not in json.dumps(sent[0])
-    assert sent[0]["decision"]["choices"] == ["Yes", "No"]
+    keys = client.e2e.keys_from_state(provisioned_pairing)
+    inner = client.e2e.open_event(sent[0], keys, installation_id="inst", gateway_id="gw")
+    assert "Deploy to prod?" not in json.dumps(inner)
+    assert inner["decision"]["choices"] == ["Yes", "No"]
 
 
 def test_redacted_event_ids_are_keyed_but_stable(monkeypatch):

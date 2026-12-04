@@ -352,8 +352,7 @@ def seal_event(
 def content_free(event: dict[str, Any], keys: Keys | None = None) -> dict[str, Any]:
     """The event with every content field removed.
 
-    Used when a pairing has a key but sealing failed: a provisioned pairing
-    never falls back to plaintext content.
+    Used when a pairing isn't provisioned or sealing fails.
     """
     event_id = str(event.get("event_id") or "")
     outgoing: dict[str, Any] = {

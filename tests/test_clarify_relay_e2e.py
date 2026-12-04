@@ -285,7 +285,23 @@ def _run_clarify(monkeypatch, args):
     return worker, holder, events, release
 
 
-def test_legacy_scalar_invocation_round_trips_scalar_through_the_real_relay(relay, gateway, fast_poll, monkeypatch):
+@pytest.fixture()
+def seal_answer(gateway):
+    e2e = sys.modules["conduit_push.e2e"]
+    state = dict(gateway["state"])
+    kid, secret = "0123456789abcdef0123456789abcdef", bytes(range(32))
+    state["e2e"] = {"kid": kid, "secret": e2e.b64u(secret)}
+    loop.client.save_state(state)
+    keys = e2e.derive_keys(kid, secret)
+
+    def seal(answer, request_id, question_id=""):
+        return e2e.seal_answer(answer, keys, request_id=request_id, question_id=question_id,
+                               installation_id=state["installation_id"], gateway_id=state["gateway_id"])
+
+    return seal
+
+
+def test_legacy_scalar_invocation_round_trips_scalar_through_the_real_relay(relay, gateway, seal_answer, fast_poll, monkeypatch):
     worker, holder, events, release = _run_clarify(monkeypatch, {
         "question": "Which environment?",
         "choices": ["staging", "prod"],
@@ -308,7 +324,7 @@ def test_legacy_scalar_invocation_round_trips_scalar_through_the_real_relay(rela
             gateway["base"],
             f"/v1/decisions/{decision['request_id']}/respond",
             method="POST",
-            body={"answer": "staging"},
+            body={"answer": seal_answer("staging", decision["request_id"])},
             credential=gateway["device_credential"],
         )
         assert status == 200, payload
@@ -333,7 +349,7 @@ def test_legacy_scalar_invocation_round_trips_scalar_through_the_real_relay(rela
         release.set()
 
 
-def test_one_entry_questions_invocation_round_trips_batch_through_the_real_relay(relay, gateway, fast_poll, monkeypatch):
+def test_one_entry_questions_invocation_round_trips_batch_through_the_real_relay(relay, gateway, seal_answer, fast_poll, monkeypatch):
     # Guard against "fixing" scalar by collapsing every single-question case:
     # a one-entry questions[] invocation is BATCH protocol on the wire too.
     worker, holder, events, release = _run_clarify(monkeypatch, {
@@ -353,7 +369,7 @@ def test_one_entry_questions_invocation_round_trips_batch_through_the_real_relay
             gateway["base"],
             f"/v1/decisions/{decision['request_id']}/respond",
             method="POST",
-            body={"answer": "staging", "question_id": "q0"},
+            body={"answer": seal_answer("staging", decision["request_id"], "q0"), "question_id": "q0"},
             credential=gateway["device_credential"],
         )
         assert status == 200, payload

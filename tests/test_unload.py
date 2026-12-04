@@ -72,7 +72,8 @@ def _ctx(unloads):
 def client(tmp_path, monkeypatch):
     module = _private_copy("conduit_push._client_unload_under_test", ROOT / "client.py")
     path = tmp_path / "conduit-push.json"
-    path.write_text(json.dumps({"relay_url": "https://relay.example", "credential": "c", "installation_id": "i"}))
+    path.write_text(json.dumps({"relay_url": "https://relay.example", "credential": "c", "installation_id": "i",
+                                "redact_key": "unload-test-key"}))
     monkeypatch.setattr(module, "state_path", lambda: path)
     yield module
     module.stop(timeout=1.0)
@@ -207,6 +208,10 @@ def test_a_reply_held_for_its_turns_end_is_dropped_with_its_timer(unloaded_plugi
     assert sent == [], "the turn-end fallback still sent the reply"
 
 
+def _wire_id(client, n):
+    return client._rekeyed({"event_id": f"response:{n}"}, "unload-test-key")["event_id"]
+
+
 def test_the_delivery_worker_drops_the_queue_and_ends(unloaded_plugin, client, monkeypatch):
     sending, release, sent = threading.Event(), threading.Event(), []
 
@@ -235,7 +240,7 @@ def test_the_delivery_worker_drops_the_queue_and_ends(unloaded_plugin, client, m
 
     worker.join(2.0)
     assert not worker.is_alive()
-    assert sent == ["response:0"], "events queued before the unload were still sent"
+    assert sent == [_wire_id(client, 0)], "events queued before the unload were still sent"
     assert client.enqueue({"event_id": "response:late", "type": "response.ready"}) is False
 
 
@@ -258,7 +263,7 @@ def test_an_unload_ends_a_delivery_waiting_to_retry(client, monkeypatch):
 
     assert not worker.is_alive()
     assert time.monotonic() - started < 2.0, "the retry wait outlived the unload"
-    assert attempts == ["response:1"]
+    assert attempts == [_wire_id(client, 1)]
 
 
 def test_a_plugin_enabled_again_delivers_again(client, monkeypatch):
@@ -272,7 +277,7 @@ def test_a_plugin_enabled_again_delivers_again(client, monkeypatch):
     assert client.enqueue({"event_id": "response:2", "type": "response.ready"})
     client._events.join()
 
-    assert sent == ["response:1", "response:2"]
+    assert sent == [_wire_id(client, 1), _wire_id(client, 2)]
 
 
 def test_a_held_calls_waiter_ends_without_calling(unloaded_plugin, monkeypatch):
