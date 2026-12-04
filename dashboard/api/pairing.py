@@ -555,23 +555,8 @@ def _pair_relay_url(raw: Any, state: Optional[Dict[str, Any]]) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")).rstrip("/")
 
 
-_relay_urls_module: Any = None
-_relay_urls_lock = threading.Lock()
-
-
 def _relay_urls() -> Any:
-    """relay_urls.py in the plugin's folder, loaded once: the URL rules both pairing paths share."""
-    global _relay_urls_module
-    with _relay_urls_lock:
-        if _relay_urls_module is None:
-            path = os.path.join(core._plugin_root(), "relay_urls.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_relay_urls", path)
-            if spec is None or spec.loader is None:
-                raise core.TokenError(501, "This plugin install is missing relay_urls.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _relay_urls_module = module
-        return _relay_urls_module
+    return core._plugin_package_module("relay_urls")
 
 
 def _pair_gateway_name(raw: Any, profile: Optional[str]) -> str:
@@ -605,9 +590,8 @@ def _claim_pairing(relay_url: str, code: str, gateway_name: str) -> Dict[str, An
         "Accept": "application/json", "Content-Type": "application/json",
         "User-Agent": f"Hermes-Conduit-Notifier/{capabilities._plugin_version() or 'unknown'}"})
     try:
-        # A plain-HTTP claim (LAN or Tailscale) skips any proxy, which would see the code in clear.
-        opener = watch_tools._https_relay_opener() if _relay_urls().is_https(relay_url) \
-            else watch_tools._direct_relay_opener
+        # A loopback HTTP claim must not send its code to a proxy.
+        opener = watch_tools._opener_for_relay(relay_url)
         with opener.open(request, timeout=PAIR_TIMEOUT_S) as response:
             raw, status = response.read(64 * 1024), response.status
     except urllib.error.HTTPError as error:
@@ -616,6 +600,8 @@ def _claim_pairing(relay_url: str, code: str, gateway_name: str) -> Dict[str, An
             raw = error.read(4 * 1024)
         except (OSError, http.client.HTTPException):
             raw, unreadable = b"", True
+    except _relay_urls().RelayURLError as error:
+        raise core.TokenError(400, str(error)) from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
         raise core.TokenError(502, f"Couldn't reach the push relay from this host ({type(error).__name__})")
     try:
@@ -714,8 +700,7 @@ def pair_profile(body: Any, profile: Optional[str] = None, path: Any = None,
     relay_url = _pair_relay_url(body.get("relay_url"), core._load_pairing_state(path))
     relay_urls = _relay_urls()
     try:
-        # Plain http:// only to a LAN or Tailscale address, before the code is spent.
-        relay_urls.check_claim_base(relay_url)
+        relay_url = relay_urls.check_claim_base(relay_url)
     except relay_urls.RelayURLError as exc:
         raise core.TokenError(400, str(exc))
     gateway_name = _pair_gateway_name(body.get("gateway_name"), profile)
@@ -741,7 +726,7 @@ def pair_profile(body: Any, profile: Optional[str] = None, path: Any = None,
     if device_name:
         state["device_name"] = device_name
     # The relay may name its canonical URL: kept when it is HTTPS on the same
-    # origin, or on any origin after a claim over a LAN or Tailscale address.
+    # origin, or on any origin after a claim to a private relay.
     try:
         state["relay_url"] = relay_urls.paired_relay_url(claimed.get("relay_url"), relay_url)
     except relay_urls.RelayURLError as exc:

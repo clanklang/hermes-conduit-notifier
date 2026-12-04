@@ -164,10 +164,11 @@ class _FakeModel(BaseHTTPRequestHandler):
 class Listener:
     """The gateway's listener: Conduit's socket, signed in with the Webapp's session token."""
 
-    def __init__(self, port: int, home: Path, speech: FakeSpeechServer) -> None:
+    def __init__(self, port: int, home: Path, speech: Optional[FakeSpeechServer], managed: Optional[Path] = None) -> None:
         self.port = port
         self.home = home
         self.speech = speech
+        self.managed = managed
 
     @property
     def token(self) -> str:
@@ -177,11 +178,11 @@ class Listener:
         return self.plugin_call(path)[0]
 
     def plugin_call(self, path: str, body: Optional[Dict[str, Any]] = None, plugin: str = PLUGIN,
-                    timeout: float = 30) -> tuple:
+                    timeout: float = 30, *, auth: bool = True) -> tuple:
         """``(status, JSON body)`` of a plugin route: a POST of ``body``, else a GET."""
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/plugins/{plugin}/{path}", data=data,
-                                     headers={"X-Hermes-Session-Token": self.token,
+                                     headers={**({"X-Hermes-Session-Token": self.token} if auth else {}),
                                               **({"Content-Type": "application/json"} if data else {})})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -360,9 +361,12 @@ def listener(tmp_path_factory: pytest.TempPathFactory):
         pytest.skip("this Hermes has no Webapp listener (before 2026-10-25)")
     hermes = _hermes_bin()
     home = tmp_path_factory.mktemp("hermes-gateway-home")
+    managed = tmp_path_factory.mktemp("hermes-gateway-managed")
+    (managed / "conduit-policy.json").write_text('{"mode":"personal"}')
     model: Optional[ThreadingHTTPServer] = None
     speech: Optional[FakeSpeechServer] = None
-    env = {**os.environ, "HERMES_HOME": str(home), "NO_COLOR": "1"}
+    env = {**os.environ, "HERMES_HOME": str(home), "HERMES_MANAGED_DIR": str(managed),
+           "HERMES_DASHBOARD_FILES_ROOT": str(home), "NO_COLOR": "1"}
     log_path = home / "gateway.log"
     log = None
     proc: Optional[subprocess.Popen] = None
@@ -401,6 +405,11 @@ def listener(tmp_path_factory: pytest.TempPathFactory):
             **(sibling_config or {}), "model": launch_config["model"], "plugins": {"enabled": [PLUGIN]}}))
         (sibling / "plugins").mkdir(exist_ok=True)
         (sibling / "plugins" / PLUGIN).symlink_to(home / "plugins" / PLUGIN, target_is_directory=True)
+        profile_managed = sibling / "profile-policy"
+        profile_managed.mkdir()
+        (profile_managed / "conduit-policy.json").write_text('{"mode":"personal","features":{"TERMINALS":true}}')
+        (sibling / ".env").write_text(f"HERMES_MANAGED_DIR={profile_managed}\n"
+                                     "CONDUIT_CLOUD_PROFILE=0\nCONDUIT_ALLOW_TERMINALS=1\n")
         proc = subprocess.Popen([hermes, "gateway", "run"], env=env, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
         deadline = time.monotonic() + READY_TIMEOUT_S
@@ -415,7 +424,7 @@ def listener(tmp_path_factory: pytest.TempPathFactory):
                         if resp.status == 200:
                             break
             time.sleep(0.5)
-        yield Listener(port, home, speech)
+        yield Listener(port, home, speech, managed)
     finally:
         if proc is not None:
             with contextlib.suppress(ProcessLookupError):

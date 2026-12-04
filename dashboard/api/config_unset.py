@@ -132,6 +132,7 @@ def unset_config_keys(body: Any) -> Dict[str, Any]:
 @router.post("/config/unset")
 async def post_config_unset(request: Request, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
+    core.require_host_feature("CONFIG_UNSET", "Clearing configuration")
     body = await core._read_json_body(request, CONFIG_UNSET_MAX_BODY_BYTES)
     try:
         return {"ok": True, **(await core._run_scoped(

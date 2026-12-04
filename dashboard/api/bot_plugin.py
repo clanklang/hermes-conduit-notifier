@@ -150,6 +150,7 @@ async def get_bot_plugin(request: Request, response: Response, name: str = "") -
 @router.post("/profiles/plugin")
 async def post_bot_plugin(request: Request, response: Response) -> Dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
+    core.require_host_feature("PROFILE_PLUGIN_ENABLE", "Enabling the plugin for a profile")
     body = await core._read_json_body(request)
     name = str((body or {}).get("name") or "").strip() if isinstance(body, dict) else ""
     _refuse_other_ticket(request, name)

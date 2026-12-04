@@ -37,3 +37,35 @@ def test_requests_arriving_together_for_a_second_profile_are_all_answered(listen
     assert status == 200 and isinstance(later.get("capabilities"), list), (status, later)
     hosts = {body["boot_id"] for path, _, body in answers if path == "capabilities"} | {later["boot_id"]}
     assert len(hosts) == 1 and launch["boot_id"] not in hosts, (hosts, launch["boot_id"])
+
+
+def test_profile_host_uses_the_service_policy_and_refuses_when_it_is_missing(listener):
+    policy = listener.managed / "conduit-policy.json"
+    original = policy.read_text()
+    paths = ("terminals/settings", f"terminals/settings?profile={SIBLING}")
+
+    def assert_terminals(enabled):
+        for path in paths:
+            status, body = listener.plugin_call(path)
+            assert status == 200 and body["enabled"] is enabled, (path, status, body)
+            if not enabled:
+                status, body = listener.plugin_call(path, {"enabled": True})
+                assert status == 403 and "host administrator" in body, (path, status, body)
+
+    try:
+        policy.write_text('{"mode":"cloud","features":{"TERMINALS":true}}')
+        assert_terminals(True)
+        for query in ("", f"?profile={SIBLING}"):
+            status, body = listener.plugin_call(f"terminals{query}", {"root": str(listener.home)})
+            assert status == 403 and "hosted Hermes" in body, (query, status, body)
+            status, body = listener.plugin_call(f"terminals/settings{query}", auth=False)
+            assert status == 401, (query, status, body)
+        policy.write_text('{"mode":"cloud"}')
+        assert_terminals(False)
+        for query in ("force=true", f"force=true&profile={SIBLING}"):
+            status, body = listener.plugin_call(f"self/gateway-work/restart-now?{query}", {})
+            assert status == 403 and "host administrator" in body, (query, status, body)
+        policy.unlink()
+        assert_terminals(False)
+    finally:
+        policy.write_text(original)

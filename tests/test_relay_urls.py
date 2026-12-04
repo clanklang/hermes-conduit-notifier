@@ -5,6 +5,7 @@ import http.server
 import importlib.util
 import json
 import pathlib
+import socket
 import sys
 import threading
 import types
@@ -52,14 +53,16 @@ def test_request_urls_refused(url):
         urls.check_request_url(url)
 
 
-@pytest.mark.parametrize("url", ["https://relay.example/", "http://10.0.0.2:8787", "http://172.16.0.9",
-                                 "http://192.168.1.10:8787/", "http://100.101.102.103:8787", "http://box.tail1.ts.net",
-                                 "http://nas.local:8787", "http://[fd7a:115c:a1e0::1]:8787", "http://169.254.1.1"])
+@pytest.mark.parametrize("url", ["https://relay.example/", "https://10.0.0.2:8787", "http://localhost:8787/",
+                                 "http://127.0.0.1:8787/", "http://[::1]:8787", "http://[::ffff:127.0.0.1]:8787"])
 def test_claim_bases(url):
     assert urls.check_claim_base(url) == url.rstrip("/")
 
 
 @pytest.mark.parametrize("url", ["http://relay.example", "http://8.8.8.8", "http://100.128.0.1",
+                                 "http://10.0.0.2:8787", "http://172.16.0.9", "http://192.168.1.10:8787/",
+                                 "http://100.101.102.103:8787", "http://box.tail1.ts.net", "http://nas.local:8787",
+                                 "http://[fd7a:115c:a1e0::1]:8787", "http://169.254.1.1", "http://relay.localhost",
                                  "http://169.254.169.254", "http://100.100.100.200", "http://[fd00:ec2::254]",
                                  "http://169.254.170.2", "http://[::ffff:169.254.169.254]",
                                  "http://metadata.google.internal", "http://METADATA.google.internal.",
@@ -78,7 +81,7 @@ def test_claim_bases_refused(url):
     ("https://relay.example?x=1", "https://relay.example", "https://relay.example"),
     (None, "https://relay.example", "https://relay.example"),
     ("", "https://relay.example", "https://relay.example"),
-    ("https://push.home.example", "http://100.101.102.103:8787", "https://push.home.example"),
+    ("https://push.home.example", "http://127.0.0.1:8787", "https://push.home.example"),
     ("https://push.home.example", "https://box.tail1.ts.net", "https://push.home.example"),
     ("http://127.0.0.1:9000", "http://127.0.0.1:8787", "http://127.0.0.1:9000"),
     (None, "http://127.0.0.1:8787", "http://127.0.0.1:8787"),
@@ -175,7 +178,7 @@ def _paired_client(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
 
 
-def test_cli_claim_saves_the_relays_https_url_after_a_lan_claim(monkeypatch, tmp_path):
+def test_cli_claim_saves_the_relays_https_url_after_a_loopback_claim(monkeypatch, tmp_path):
     _paired_client(monkeypatch, tmp_path)
     seen = []
 
@@ -183,8 +186,8 @@ def test_cli_claim_saves_the_relays_https_url_after_a_lan_claim(monkeypatch, tmp
         seen.append(url)
         return {"credential": "c", "installation_id": "i", "gateway_id": "g", "relay_url": "https://push.home.example"}
     monkeypatch.setattr(client, "_request", claim)
-    state = client.claim_pairing("CODE", "http://100.101.102.103:8787/", "box")
-    assert seen == ["http://100.101.102.103:8787/v1/pairings/claim"]
+    state = client.claim_pairing("CODE", "http://127.0.0.1:8787/", "box")
+    assert seen == ["http://127.0.0.1:8787/v1/pairings/claim"]
     assert state["relay_url"] == "https://push.home.example"
     assert client.load_state()["relay_url"] == "https://push.home.example"
 
@@ -192,7 +195,8 @@ def test_cli_claim_saves_the_relays_https_url_after_a_lan_claim(monkeypatch, tmp
 def test_cli_claim_refuses_a_bad_relay_url_before_spending_the_code(monkeypatch, tmp_path):
     _paired_client(monkeypatch, tmp_path)
     monkeypatch.setattr(client, "_request", lambda *a, **k: pytest.fail("claimed"))
-    for url in ("http://relay.example", "https://relay.example?x=1", "https://u:p@relay.example"):
+    for url in ("http://relay.example", "http://100.101.102.103:8787", "http://192.168.1.10:8787",
+                "https://relay.example?x=1", "https://u:p@relay.example"):
         with pytest.raises(ValueError):
             client.claim_pairing("CODE", url, "box")
     assert client.load_state() is None
@@ -355,12 +359,14 @@ def test_an_unset_or_empty_allowlist_changes_nothing(monkeypatch):
 
 
 def test_the_allowlist_admits_only_its_origins(monkeypatch):
-    monkeypatch.setenv(urls.ALLOWLIST_ENV, "https://push.milim.dev, http://192.168.1.5:8787")
+    monkeypatch.setenv(urls.ALLOWLIST_ENV, "https://push.milim.dev, http://127.0.0.1:8787, http://192.168.1.5:8787")
     assert urls.check_claim_base("https://push.milim.dev") == "https://push.milim.dev"
     assert urls.check_claim_base("https://PUSH.milim.dev:443/") == "https://PUSH.milim.dev:443"
-    assert urls.check_claim_base("http://192.168.1.5:8787") == "http://192.168.1.5:8787"
+    assert urls.check_claim_base("http://127.0.0.1:8787") == "http://127.0.0.1:8787"
+    with pytest.raises(urls.RelayURLError, match="https://"):
+        urls.check_claim_base("http://192.168.1.5:8787")
     assert urls.check_request_url("https://push.milim.dev/v1/events") == "https://push.milim.dev/v1/events"
-    for url in ("https://relay.example", "https://push.milim.dev:8443", "http://192.168.1.5:8788"):
+    for url in ("https://relay.example", "https://push.milim.dev:8443", "http://127.0.0.1:8788"):
         with pytest.raises(urls.RelayURLError, match="CONDUIT_RELAY_ALLOWLIST") as caught:
             urls.check_claim_base(url)
         assert url not in str(caught.value)
@@ -387,3 +393,57 @@ def test_the_cli_claim_refuses_a_relay_off_the_allowlist_before_spending_the_cod
     with pytest.raises(ValueError, match="CONDUIT_RELAY_ALLOWLIST"):
         client.claim_pairing("CODE", "https://relay.example", "box")
     assert client.load_state() is None
+
+
+@pytest.mark.parametrize("url", [
+    "http://localhost:8787", "https://localhost", "https://127.0.0.1", "https://[::1]",
+    "https://10.2.3.4", "https://169.254.1.2", "https://100.100.100.200",
+    "https://metadata.google.internal", "https://[fd00:ec2::254]",
+])
+def test_cloud_refuses_nonpublic_relay_origins_even_if_listed(host_policy, url):
+    host_policy("cloud", relay_allowlist=[url])
+    with pytest.raises(urls.RelayURLError):
+        urls.check_claim_base(url)
+
+
+def test_cloud_requires_the_trusted_allowlist(host_policy, monkeypatch):
+    host_policy("cloud", relay_allowlist=["https://allowed.example"])
+    monkeypatch.setenv(urls.ALLOWLIST_ENV, "https://other.example")
+    assert urls.check_claim_base("https://allowed.example") == "https://allowed.example"
+    with pytest.raises(urls.RelayURLError, match="administrator"):
+        urls.check_claim_base("https://other.example")
+    (pathlib.Path(os.environ["HERMES_MANAGED_DIR"]) / "conduit-policy.json").unlink()
+    with pytest.raises(urls.RelayURLError, match="administrator"):
+        urls.check_claim_base("https://allowed.example")
+
+
+@pytest.mark.parametrize("peer", ["192.168.1.2", "127.0.0.2", "169.254.169.254", "100.100.100.200", "224.0.0.2"])
+def test_cloud_http_transport_rejects_dns_with_any_nonpublic_answer(host_policy, monkeypatch, peer):
+    host_policy("cloud", relay_allowlist=["https://mixed.example"])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)) for address in ("8.8.8.8", peer)
+    ])
+    monkeypatch.setattr(socket, "socket", lambda *args: pytest.fail("opened an outbound socket"))
+    with pytest.raises(ValueError, match="resolve only to public"):
+        client.request_json("https://mixed.example/v1/events", method="POST", credential="test-only")
+
+
+def test_cloud_connects_to_the_validated_dns_answer_without_resolving_again(monkeypatch):
+    class Sock:
+        def settimeout(self, timeout):
+            assert timeout == 5
+
+        def connect(self, address):
+            assert address == ("8.8.8.8", 443)
+
+    sock = Sock()
+    calls = []
+
+    def resolve(host, port, *, type):
+        calls.append((host, port))
+        return [(socket.AF_INET, type, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket, "socket", lambda *args: sock)
+    assert urls.connect_public("allowed.example", 443, 5) is sock
+    assert calls == [("allowed.example", 443)]

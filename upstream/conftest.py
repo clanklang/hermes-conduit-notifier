@@ -240,7 +240,10 @@ def _set_config(path: Path, enabled: bool, speech_url: str) -> None:
 def dashboard(tmp_path_factory: pytest.TempPathFactory):
     hermes = _hermes_bin()
     home = tmp_path_factory.mktemp("hermes-home")
-    env = {**os.environ, "HERMES_HOME": str(home), "HERMES_DASHBOARD_SESSION_TOKEN": TOKEN, "NO_COLOR": "1"}
+    managed = tmp_path_factory.mktemp("hermes-managed")
+    (managed / "conduit-policy.json").write_text('{"mode":"personal"}')
+    env = {**os.environ, "HERMES_HOME": str(home), "HERMES_MANAGED_DIR": str(managed),
+           "HERMES_DASHBOARD_SESSION_TOKEN": TOKEN, "NO_COLOR": "1"}
     for name in ("second", "disabled"):
         subprocess.run([hermes, "profile", "create", name], env=env, check=True, capture_output=True, timeout=120)
 

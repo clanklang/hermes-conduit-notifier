@@ -132,6 +132,16 @@ class _MintLimiter:
                 del self._mints[key]
 
 
+def host_feature_enabled(feature: str, *, default: bool = True) -> bool:
+    return _plugin_package_module("host_policy").feature_enabled(feature, default)
+
+
+def require_host_feature(feature: str, name: str) -> None:
+    if not host_feature_enabled(feature):
+        raise HTTPException(status_code=403, detail=f"{name} is turned off by the host administrator",
+                            headers={"Cache-Control": "no-store"})
+
+
 def _limiter_key(profile: Optional[str]) -> str:
     # Same notion of "the dashboard's own profile" as Hermes' scope, so
     # ?profile=current / " " / "Current" can't each get a fresh window.

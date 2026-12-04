@@ -40,7 +40,8 @@ from . import e2e, link_status
 from .events import PLUGIN_VERSION, redact_event
 from . import push_proxy
 from .keep_alive import KeepAliveHTTPSHandler
-from .relay_urls import check_claim_base, check_request_url, is_https, paired_relay_url, replaced_pairing_query
+from .relay_urls import (PublicRelayHTTPSHandler, check_claim_base, check_request_url, is_https, paired_relay_url,
+                         replaced_pairing_query, restricted_relay)
 
 
 DEFAULT_RELAY_URL = "https://push.milim.dev"
@@ -647,8 +648,10 @@ def set_redact_content(enabled: bool) -> bool:
 
 def build_outgoing(event: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     """The event exactly as it is sent to the relay for this pairing."""
-    # Redaction (the user's explicit choice) applies first, then a pairing
-    # that provisioned end-to-end encryption seals whatever content is left.
+    if event.get("type") == "plugin.hello":
+        return e2e.content_free(event)
+    if state.get("e2e") is None:
+        return _unprovisioned(event, state)
     return _sealed(_redacted(event, _with_profile_privacy(state)), state)
 
 
@@ -666,36 +669,18 @@ def _with_profile_privacy(state: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _unprovisioned(event: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    try:
+        key = _redact_key(state)
+    except OSError:
+        return e2e.content_free(_rekeyed(event, secrets.token_hex(32)))
+    outgoing = e2e.content_free(_rekeyed(event, key))
+    if isinstance(event.get("slot"), str) and event["slot"]:
+        outgoing["slot"] = _keyed_slot(event["slot"], key)
+    return outgoing
+
+
 def _sealed(event: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
-    # A pairing with a key never sends plaintext content: if sealing fails
-    # (no crypto library, a corrupt stored key), the event goes out with its
-    # content removed and the phone shows the generic banner. A clarify then
-    # parks nothing, so the clarify loop falls back to Hermes' own path.
-    # plugin.hello carries no content and keeps its deterministic id, which
-    # the relay dedupes across gateways.
-    # Presence, not truthiness: an empty or malformed record is a broken key
-    # and fails closed like any other.
-    if state.get("e2e") is None or event.get("type") == "plugin.hello":
-        # Whether a Pulse push is private is for the phone, sealed: in
-        # plaintext its body is already the private copy (pulse_push).
-        plain = {key: value for key, value in event.items() if key != "private"}
-        # An approval's command travels only sealed (hermes-conduit issue
-        # 3548): in plaintext the relay and APNs would read it, and its sha
-        # could be checked against guessed commands.
-        if isinstance(plain.get("decision"), dict) and "command" in plain["decision"]:
-            plain["decision"] = {key: value for key, value in plain["decision"].items()
-                                 if key not in ("command", "command_sha")}
-        # A slot (#1579) is keyed with the local secret, so the relay can't
-        # check a guessed conduit_notify key against it.
-        if not plain.get("slot"):
-            return plain
-        try:
-            return _keyed_slot(plain, _redact_key(state))
-        except OSError as error:
-            # The secret couldn't be saved: the push still goes, adding a
-            # notification instead of replacing one.
-            logger.warning("Conduit notification slot could not be keyed; sending it without one: %s", error)
-            return {key: value for key, value in plain.items() if key != "slot"}
     keys = None
     try:
         keys = e2e.keys_from_state(state)
@@ -733,11 +718,8 @@ def _redacted(event: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
     return _rekeyed(redacted, _redact_key(state))
 
 
-def _keyed_slot(event: dict[str, Any], key: str) -> dict[str, Any]:
-    slot = event.get("slot")
-    if not isinstance(slot, str) or not slot:
-        return event
-    return {**event, "slot": hmac.new(key.encode(), b"slot\n" + slot.encode(), hashlib.sha256).hexdigest()[:16]}
+def _keyed_slot(slot: str, key: str) -> str:
+    return hmac.new(key.encode(), b"slot\n" + slot.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _rekeyed(event: dict[str, Any], key: str) -> dict[str, Any]:
@@ -1083,9 +1065,10 @@ def _proxied_opener(proxy: urllib.request.ProxyHandler) -> Any:
     # CONDUIT_PUSH_PROXY (push_proxy.py): urllib's own handler tunnels each request.
     return urllib.request.build_opener(_RefuseRedirects, proxy)
 
-# Plain HTTP (loopback, or a LAN/Tailscale pairing claim) never goes through
+# Plain HTTP (loopback only) never goes through
 # an HTTP(S)_PROXY, which would see the credential or pairing code in clear.
 _direct_opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.ProxyHandler({}))
+_public_opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.ProxyHandler({}), PublicRelayHTTPSHandler())
 MAX_RESPONSE_BYTES = 1024 * 1024
 
 
@@ -1108,7 +1091,10 @@ def _request(
         headers["Authorization"] = f"Bearer {credential}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        opener = push_proxy.opener(_opener, _proxied_opener) if is_https(url) else _direct_opener
+        if restricted_relay(url):
+            opener = _public_opener
+        else:
+            opener = push_proxy.opener(_opener, _proxied_opener) if is_https(url) else _direct_opener
         with opener.open(request, timeout=timeout) as response:
             _note_relay_clock(url, response.headers)
             raw = response.read(MAX_RESPONSE_BYTES + 1)

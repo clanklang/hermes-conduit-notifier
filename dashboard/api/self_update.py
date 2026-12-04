@@ -274,6 +274,7 @@ def self_restart(schedule: Callable[[float, Callable[[], None]], Any],
 @router.post("/self/restart")
 async def post_self_restart(response: Response) -> Dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
+    core.require_host_feature("DASHBOARD_RESTART", "Dashboard restart")
     loop = asyncio.get_running_loop()
     try:
         # The answer goes out first; the exec follows a moment later.
@@ -1325,9 +1326,12 @@ def finish_self_update_after_restart(path: Optional[Path] = None,
             # A plugin host (or another process that mustn't restart Hermes) leaves it to the
             # dashboard: a gateway restarted from here would come back with this process's env.
             return None
-        # It went down before it restarted the gateway, which still runs the old plugin.
-        return _resume_gateway_restart(path, job, notify or _notify_self_update)
-    if job.get("version") is not None and capabilities.LOADED_VERSION == job["version"]:
+        if core.host_feature_enabled("PLUGIN_UPDATE"):
+            # It went down before it restarted the gateway, which still runs the old plugin.
+            return _resume_gateway_restart(path, job, notify or _notify_self_update)
+        job.pop("gateway_pending", None)
+        _self_update_failed(job, "Plugin update is turned off by the host administrator", code="host_policy")
+    elif job.get("version") is not None and capabilities.LOADED_VERSION == job["version"]:
         for key in ("failed_step", "detail", "code", "gateway_stage", "running_chats", "gateway_restart_at"):
             job.pop(key, None)
         job.update(step="done", loaded_version=capabilities.LOADED_VERSION, finished_at=time.time())
@@ -1457,6 +1461,7 @@ def _bot_name(client: Any) -> str:
 @router.post("/self/update")
 async def post_self_update(response: Response, profile: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
+    core.require_host_feature("PLUGIN_UPDATE", "Plugin update")
     loop = asyncio.get_running_loop()
 
     def schedule(delay: float, fn: Callable[[], None]) -> None:
@@ -1490,6 +1495,7 @@ async def post_gateway_restart_now(response: Response, force: bool = False) -> D
     stops the chats it names itself; ``force`` restarts the gateway through its service manager
     for work it can't stop (force_gateway_restart)."""
     response.headers["Cache-Control"] = "no-store"
+    core.require_host_feature("GATEWAY_RESTART", "Gateway restart")
     if not force:
         _restart_now.set()
         return {"ok": True, "forced": False}

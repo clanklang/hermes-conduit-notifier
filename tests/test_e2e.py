@@ -279,12 +279,12 @@ def _capture(monkeypatch, state):
     return sent
 
 
-def test_unprovisioned_pairings_keep_plaintext(monkeypatch):
-    state = _state()
+def test_unprovisioned_pairings_drop_plaintext(monkeypatch):
+    state = _state(redact_key="k")
     del state["e2e"]
     sent = _capture(monkeypatch, state)
     client.send_now(_clarify_event())
-    assert sent[0]["body"] == "Deploy to prod?"
+    assert "body" not in sent[0] and "decision" not in sent[0]
     assert "e2e" not in sent[0]
 
 
@@ -608,13 +608,11 @@ def test_a_pulse_replys_level_rides_beside_the_envelope_and_private_only_inside(
         assert "level" not in e2e.seal_event(other, keys, installation_id=INSTALLATION, gateway_id=GATEWAY)
     stripped = e2e.content_free(event, keys)
     assert stripped["level"] == "time-sensitive" and "private" not in stripped
-    # Not provisioned yet: plaintext, whose body is already the private copy,
-    # never says `private`.
     state = _state()
     del state["e2e"]
     sent = _capture(monkeypatch, state)
     client.send_now(event)
-    assert (sent[0]["level"], sent[0]["body"]) == ("time-sensitive", "Pulse has something for you.")
+    assert sent[0]["level"] == "time-sensitive" and "body" not in sent[0]
     assert "private" not in sent[0]
 
 # --- Key rotation --------------------------------------------------------------
@@ -1128,7 +1126,7 @@ def test_a_plaintext_slot_is_keyed_even_without_redaction(monkeypatch):
     slot = sys.modules["conduit_push.events"].slot_token("key:default:report")
     client.send_now({"event_id": "response:3", "type": "response.ready", "session_id": "s", "slot": slot, "body": "Hi"})
     assert sent[0]["slot"] != slot and len(sent[0]["slot"]) == 16
-    assert sent[0]["body"] == "Hi"
+    assert "body" not in sent[0]
 
 
 def test_a_slot_that_cant_be_keyed_still_lets_the_push_go(monkeypatch):
@@ -1141,7 +1139,8 @@ def test_a_slot_that_cant_be_keyed_still_lets_the_push_go(monkeypatch):
     monkeypatch.setattr(client, "_redact_key", unwritable)
     slot = sys.modules["conduit_push.events"].slot_token("cron:default:daily")
     client.send_now({"event_id": "response:4", "type": "response.ready", "session_id": "s", "slot": slot, "body": "Hi"})
-    assert sent[0]["body"] == "Hi" and "slot" not in sent[0]
+    assert "body" not in sent[0] and "slot" not in sent[0]
+    assert sent[0]["event_id"] != "response:4"
 
 
 # --- A host whose clock runs ahead (#524) -------------------------------------
@@ -1359,10 +1358,24 @@ def test_an_approvals_command_travels_sealed_with_its_sha():
 def test_a_plaintext_pairing_never_sends_an_approvals_command():
     state = _state()
     state.pop("e2e")
+    state["redact_key"] = "k"
     outgoing = client.build_outgoing(_approval_event(), state)
-    assert outgoing["decision"]["session_key"] == "sess-1"
-    assert "command" not in outgoing["decision"] and "command_sha" not in outgoing["decision"]
+    assert "decision" not in outgoing
     assert "rm -rf build" not in json.dumps(outgoing)
+
+
+@pytest.mark.parametrize("redact", [False, True])
+def test_an_unprovisioned_pairing_sends_only_routing_metadata(monkeypatch, redact):
+    state = _state(redact_content=redact, redact_key="k")
+    state.pop("e2e")
+    sent = _capture(monkeypatch, state)
+    event = {**_clarify_event(), "slot": "private reminder", "private": True}
+    client.send_now(event)
+    client.send_now(event)
+    assert sent[0] == sent[1]
+    assert set(sent[0]) == {"event_id", "type", "plugin_version", "plugin_capabilities", "slot"}
+    assert sent[0]["event_id"] != event["event_id"]
+    assert sent[0]["slot"] != event["slot"]
 
 
 def test_redacting_drops_an_approvals_command_on_a_sealed_pairing_too():
