@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request, Response
 
-from . import core, gpt_live, grok_live, hermes_calls, local_live, speech_server, watch_local_live, watch_tools
+from . import core, gpt_live, grok_live, hermes_calls, local_live, pairing, speech_server, watch_local_live, watch_tools
 
 logger = core.logger
 router = core.router
@@ -1083,8 +1083,7 @@ class WatchAudioRelayRefused(Exception):
 
 
 def _watch_audio_ws_url(relay_url: str, grant_id: str, side: str) -> str:
-    base = "wss://" + relay_url[len("https://"):] if relay_url.startswith("https://") else \
-        "ws://" + relay_url[len("http://"):]
+    base = "ws" + relay_url[4:]
     return f"{base}/v1/watch-audio/{grant_id}/{side}"
 
 
@@ -1098,6 +1097,10 @@ def _watch_audio_client_available() -> bool:
 
 async def _connect_watch_audio_relay(url: str, credential: str) -> Any:
     """The host's socket to the relay (the `websockets` package Hermes ships)."""
+    rules = pairing._relay_urls()
+    relay_url = "http" + url[2:]
+    rules.check_request_url(relay_url)
+    restricted = rules.restricted_relay(relay_url)
     headers = {"Authorization": f"Bearer {credential}"}
     # Each client has its own refusal: InvalidStatus from the new one,
     # InvalidStatusCode from the legacy one.
@@ -1109,18 +1112,32 @@ async def _connect_watch_audio_relay(url: str, credential: str) -> Any:
         def status_of(exc: Any) -> int:
             return int(getattr(exc.response, "status_code", 0) or 0)
     except ImportError:  # websockets < 13
+        if restricted:
+            raise rules.RelayURLError("Public relay sockets require a newer websockets client.") from None
         from websockets import connect  # type: ignore[no-redef]
         from websockets.exceptions import InvalidStatusCode as Refused  # type: ignore[no-redef]
         kwargs = {"extra_headers": headers}
 
         def status_of(exc: Any) -> int:
             return int(getattr(exc, "status_code", 0) or 0)
-    kwargs.update(core._proxy_websocket_kwargs(url, connect))
+    if not restricted:
+        kwargs.update(core._proxy_websocket_kwargs(url, connect))
+    sock = None
     try:
+        if restricted:
+            parts = urllib.parse.urlsplit(url)
+            sock = await asyncio.to_thread(rules.connect_public, parts.hostname, parts.port or 443,
+                                           WATCH_AUDIO_RELAY_TIMEOUT_S)
+            sock.setblocking(False)
+            kwargs.update(sock=sock, server_hostname=parts.hostname)
         return await connect(url, max_size=WATCH_AUDIO_MAX_MESSAGE_BYTES, open_timeout=WATCH_AUDIO_RELAY_TIMEOUT_S,
                              compression=None, **kwargs)
     except Refused as exc:
         raise WatchAudioRelayRefused(status_of(exc))
+    except BaseException:
+        if sock is not None:
+            sock.close()
+        raise
 
 
 def _watch_call_presence_now(hold_s: int, profile: Optional[str] = None) -> None:

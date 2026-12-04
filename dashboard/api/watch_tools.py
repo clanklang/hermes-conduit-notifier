@@ -209,6 +209,14 @@ def _https_relay_opener() -> Any:
     return core._proxy_opener(_relay_opener, _proxied_relay_opener)
 
 
+def _opener_for_relay(url: str) -> Any:
+    rules = pairing._relay_urls()
+    if rules.restricted_relay(url):
+        return urllib.request.build_opener(_NoRedirectRelay, urllib.request.ProxyHandler({}),
+                                           rules.PublicRelayHTTPSHandler())
+    return _https_relay_opener() if rules.is_https(url) else _direct_relay_opener
+
+
 def _relay_request(url: str, method: str, credential: str, payload: Optional[Dict[str, Any]],
                    timeout: float) -> Tuple[int, Dict[str, Any]]:
     """One relay request: (status, JSON body). Network failures raise."""
@@ -220,7 +228,7 @@ def _relay_request(url: str, method: str, credential: str, payload: Optional[Dic
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         # Plain HTTP (only ever to this machine) skips any proxy, which would see the credential in clear.
-        opener = _https_relay_opener() if pairing._relay_urls().is_https(url) else _direct_relay_opener
+        opener = _opener_for_relay(url)
         with opener.open(request, timeout=timeout) as response:
             raw = response.read(64 * 1024)
             status = response.status
@@ -1259,8 +1267,6 @@ def open_watch_grant(body: Any, *, profile: Optional[str], ticket_home: Optional
         raise core.TokenError(409, "The push relay must use HTTPS")
     relay_urls = pairing._relay_urls()
     try:
-        # CONDUIT_RELAY_ALLOWLIST (notifier issue 156): the grant's polls,
-        # results and the audio bridge all reuse this URL, so it's checked once here.
         relay_urls.check_request_url(relay_url)
     except relay_urls.RelayURLError as exc:
         raise core.TokenError(409, str(exc))

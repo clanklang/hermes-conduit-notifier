@@ -555,23 +555,8 @@ def _pair_relay_url(raw: Any, state: Optional[Dict[str, Any]]) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")).rstrip("/")
 
 
-_relay_urls_module: Any = None
-_relay_urls_lock = threading.Lock()
-
-
 def _relay_urls() -> Any:
-    """relay_urls.py in the plugin's folder, loaded once: the URL rules both pairing paths share."""
-    global _relay_urls_module
-    with _relay_urls_lock:
-        if _relay_urls_module is None:
-            path = os.path.join(core._plugin_root(), "relay_urls.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_relay_urls", path)
-            if spec is None or spec.loader is None:
-                raise core.TokenError(501, "This plugin install is missing relay_urls.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _relay_urls_module = module
-        return _relay_urls_module
+    return core._plugin_package_module("relay_urls")
 
 
 def _pair_gateway_name(raw: Any, profile: Optional[str]) -> str:
@@ -606,8 +591,7 @@ def _claim_pairing(relay_url: str, code: str, gateway_name: str) -> Dict[str, An
         "User-Agent": f"Hermes-Conduit-Notifier/{capabilities._plugin_version() or 'unknown'}"})
     try:
         # A loopback HTTP claim must not send its code to a proxy.
-        opener = watch_tools._https_relay_opener() if _relay_urls().is_https(relay_url) \
-            else watch_tools._direct_relay_opener
+        opener = watch_tools._opener_for_relay(relay_url)
         with opener.open(request, timeout=PAIR_TIMEOUT_S) as response:
             raw, status = response.read(64 * 1024), response.status
     except urllib.error.HTTPError as error:
@@ -616,6 +600,8 @@ def _claim_pairing(relay_url: str, code: str, gateway_name: str) -> Dict[str, An
             raw = error.read(4 * 1024)
         except (OSError, http.client.HTTPException):
             raw, unreadable = b"", True
+    except _relay_urls().RelayURLError as error:
+        raise core.TokenError(400, str(error)) from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
         raise core.TokenError(502, f"Couldn't reach the push relay from this host ({type(error).__name__})")
     try:

@@ -5,6 +5,7 @@ import http.server
 import importlib.util
 import json
 import pathlib
+import socket
 import sys
 import threading
 import types
@@ -392,3 +393,57 @@ def test_the_cli_claim_refuses_a_relay_off_the_allowlist_before_spending_the_cod
     with pytest.raises(ValueError, match="CONDUIT_RELAY_ALLOWLIST"):
         client.claim_pairing("CODE", "https://relay.example", "box")
     assert client.load_state() is None
+
+
+@pytest.mark.parametrize("url", [
+    "http://localhost:8787", "https://localhost", "https://127.0.0.1", "https://[::1]",
+    "https://10.2.3.4", "https://169.254.1.2", "https://100.100.100.200",
+    "https://metadata.google.internal", "https://[fd00:ec2::254]",
+])
+def test_cloud_refuses_nonpublic_relay_origins_even_if_listed(host_policy, url):
+    host_policy("cloud", relay_allowlist=[url])
+    with pytest.raises(urls.RelayURLError):
+        urls.check_claim_base(url)
+
+
+def test_cloud_requires_the_trusted_allowlist(host_policy, monkeypatch):
+    host_policy("cloud", relay_allowlist=["https://allowed.example"])
+    monkeypatch.setenv(urls.ALLOWLIST_ENV, "https://other.example")
+    assert urls.check_claim_base("https://allowed.example") == "https://allowed.example"
+    with pytest.raises(urls.RelayURLError, match="administrator"):
+        urls.check_claim_base("https://other.example")
+    (pathlib.Path(os.environ["HERMES_MANAGED_DIR"]) / "conduit-policy.json").unlink()
+    with pytest.raises(urls.RelayURLError, match="administrator"):
+        urls.check_claim_base("https://allowed.example")
+
+
+@pytest.mark.parametrize("peer", ["192.168.1.2", "127.0.0.2", "169.254.169.254", "100.100.100.200", "224.0.0.2"])
+def test_cloud_http_transport_rejects_dns_with_any_nonpublic_answer(host_policy, monkeypatch, peer):
+    host_policy("cloud", relay_allowlist=["https://mixed.example"])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)) for address in ("8.8.8.8", peer)
+    ])
+    monkeypatch.setattr(socket, "socket", lambda *args: pytest.fail("opened an outbound socket"))
+    with pytest.raises(ValueError, match="resolve only to public"):
+        client.request_json("https://mixed.example/v1/events", method="POST", credential="test-only")
+
+
+def test_cloud_connects_to_the_validated_dns_answer_without_resolving_again(monkeypatch):
+    class Sock:
+        def settimeout(self, timeout):
+            assert timeout == 5
+
+        def connect(self, address):
+            assert address == ("8.8.8.8", 443)
+
+    sock = Sock()
+    calls = []
+
+    def resolve(host, port, *, type):
+        calls.append((host, port))
+        return [(socket.AF_INET, type, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket, "socket", lambda *args: sock)
+    assert urls.connect_public("allowed.example", 443, 5) is sock
+    assert calls == [("allowed.example", 443)]

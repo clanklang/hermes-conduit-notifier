@@ -133,11 +133,7 @@ class _MintLimiter:
 
 
 def host_feature_enabled(feature: str, *, default: bool = True) -> bool:
-    value = os.environ.get(f"CONDUIT_ALLOW_{feature}")
-    if value is not None:
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    cloud = os.environ.get("CONDUIT_CLOUD_PROFILE", "").strip().lower()
-    return default and cloud in {"", "0", "false", "no", "off"}
+    return _plugin_package_module("host_policy").feature_enabled(feature, default)
 
 
 def require_host_feature(feature: str, name: str) -> None:

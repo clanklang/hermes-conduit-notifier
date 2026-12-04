@@ -98,32 +98,42 @@ a plugin you update from Conduit.
 
 ### Hermes Cloud profile
 
-Set `CONDUIT_CLOUD_PROFILE=1` in the dashboard service's environment before
-starting it on the Cloud VM. The Cloud profile defaults all of these
-capabilities to off; other installs retain their existing defaults. Host
-administrators can set each flag independently to `1` to allow it or `0` to
-refuse it:
+Create `/etc/hermes/conduit-policy.json` in an administrator-owned directory
+that the Hermes service can read but profiles cannot write. If your service
+uses a different Hermes managed directory, set `HERMES_MANAGED_DIR` to its
+absolute path in every launch environment (gateway, dashboard and CLI); do
+not set it in a profile's `.env`. Hermes reserves that variable for the
+launcher. Conduit ignores the old `CONDUIT_CLOUD_PROFILE` and
+`CONDUIT_ALLOW_*` variables.
 
-| Dashboard environment variable | Capability |
+For Cloud, start with `{"mode":"cloud","relay_allowlist":["https://push.milim.dev"]}`.
+In Cloud mode these capabilities default off. Set each key under `features`
+independently to the JSON boolean `true` or `false`:
+
+| Policy feature key | Capability |
 | --- | --- |
-| `CONDUIT_ALLOW_TERMINALS` | Open and use host terminals |
-| `CONDUIT_ALLOW_WORKSPACE_PREVIEW` | Preview pages served on the host |
-| `CONDUIT_ALLOW_PLUGIN_UPDATE` | Start the plugin update workflow, including its normal service restarts |
-| `CONDUIT_ALLOW_DASHBOARD_RESTART` | Request a dashboard restart directly |
-| `CONDUIT_ALLOW_GATEWAY_RESTART` | Request an immediate gateway restart rather than wait for its work |
-| `CONDUIT_ALLOW_PROFILE_PLUGIN_ENABLE` | Turn on the plugin for another Hermes profile |
-| `CONDUIT_ALLOW_CONFIG_UNSET` | Clear keys from a Hermes profile's config |
+| `TERMINALS` | Open and use host terminals |
+| `WORKSPACE_PREVIEW` | Preview pages served on the host |
+| `PLUGIN_UPDATE` | Start the plugin update workflow, including its normal service restarts |
+| `DASHBOARD_RESTART` | Request a dashboard restart directly |
+| `GATEWAY_RESTART` | Request an immediate gateway restart rather than wait for its work |
+| `PROFILE_PLUGIN_ENABLE` | Turn on the plugin for another Hermes profile |
+| `CONFIG_UNSET` | Clear keys from a Hermes profile's config |
 
 These flags only gate Conduit routes. They don't override Hermes' own managed
 policies, authentication, or workspace boundaries. The dashboard's terminal
 setting can turn terminals off but can't enable them when the host disallows
 them. If the host doesn't explicitly configure preview, the original terminal
-setting still governs preview on personal installs.
+setting still governs preview on personal installs. Explicitly set
+`{"mode":"personal"}` for the original personal-install defaults. If the policy
+is missing, unreadable or invalid, none of the listed features or relay
+requests are allowed.
 
-For a self-managed Cloud image, use the exact plugin runtime versions in
-[`requirements-runtime.txt`](requirements-runtime.txt) when resolving the
-Hermes environment. The regular plugin install uses the libraries Hermes
-already supplies. The relay and mailbox Dockerfiles pin the Node base image,
+[`requirements-runtime.txt`](requirements-runtime.txt) pins four direct
+dependencies used by the plugin test install. It is not a hashed lockfile,
+does not pin transitive dependencies, and is not wired into a Cloud image
+build. The regular plugin install uses the libraries Hermes already supplies.
+The relay and mailbox Dockerfiles pin the Node base image by digest,
 and the optional Watch audio helper has its own hashed lock.
 
 ### A host without direct internet access (plugin 0.172.0+)
@@ -148,9 +158,19 @@ is ignored with a warning in the log, and
 or why it was ignored. WSS through the proxy needs websockets 15 or newer
 in Hermes' environment. Proposed by aminrpg (#746).
 
+Cloud relay HTTP and WebSocket traffic connects directly so the plugin can
+check and use the resolved addresses itself; those requests ignore proxies.
+
 ### Pinning the relays a host uses (plugin 0.199.2+)
 
-A host whose egress allows only known relays can say so with
+Cloud mode requires an HTTPS origin in the administrator's `relay_allowlist`.
+The plugin refuses internal, loopback, link-local and metadata destinations.
+It rejects an origin if any resolved address is non-public and connects to a
+validated address without resolving it again, while verifying TLS for the
+original hostname. LAN and Tailscale relay pairing requires HTTPS and is
+available only in personal mode; plain HTTP is limited to loopback there.
+
+A personal host whose egress allows only known relays can say so with
 `CONDUIT_RELAY_ALLOWLIST` in the gateway's and the dashboard's environment:
 relay origins separated by commas or spaces, such as
 `CONDUIT_RELAY_ALLOWLIST=https://push.milim.dev`. Pairing from Conduit,
@@ -322,8 +342,9 @@ Skip step 3 and Docker creates `data/` owned by root on a Linux host. The relay 
 The relay listens on port 9120. Put it behind an HTTPS reverse proxy (the relay validates that `PUBLIC_URL` uses HTTPS). If the proxy sends `X-Forwarded-For`, set `TRUST_PROXY` to the number of proxies in front of the relay (`1` for one): the relay rate-limits by the address the outermost trusted proxy appended, never by an entry the client sent itself. That holds only when every request comes through the proxy, so don't publish port 9120 or share its network with anything else. `APNS_MODE`, `APNS_CAPTURE_PATH` and `APNS_VOIP_FAILURE` are test settings; a relay refuses to start with them.
 
 Pairing codes and relay credentials are sent only over HTTPS with a trusted
-certificate or over HTTP to the same machine (loopback). The plugin never
-follows a redirect. Use an HTTPS relay URL for LAN and Tailscale pairing.
+certificate, or in personal mode over HTTP to the same machine (loopback).
+The plugin never follows a pairing redirect. Use an HTTPS relay URL for LAN
+and Tailscale pairing in personal mode.
 
 **What stays secret:**
 

@@ -40,7 +40,8 @@ from . import e2e, link_status
 from .events import PLUGIN_VERSION, redact_event
 from . import push_proxy
 from .keep_alive import KeepAliveHTTPSHandler
-from .relay_urls import check_claim_base, check_request_url, is_https, paired_relay_url, replaced_pairing_query
+from .relay_urls import (PublicRelayHTTPSHandler, check_claim_base, check_request_url, is_https, paired_relay_url,
+                         replaced_pairing_query, restricted_relay)
 
 
 DEFAULT_RELAY_URL = "https://push.milim.dev"
@@ -1067,6 +1068,7 @@ def _proxied_opener(proxy: urllib.request.ProxyHandler) -> Any:
 # Plain HTTP (loopback only) never goes through
 # an HTTP(S)_PROXY, which would see the credential or pairing code in clear.
 _direct_opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.ProxyHandler({}))
+_public_opener = urllib.request.build_opener(_RefuseRedirects, urllib.request.ProxyHandler({}), PublicRelayHTTPSHandler())
 MAX_RESPONSE_BYTES = 1024 * 1024
 
 
@@ -1089,7 +1091,10 @@ def _request(
         headers["Authorization"] = f"Bearer {credential}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        opener = push_proxy.opener(_opener, _proxied_opener) if is_https(url) else _direct_opener
+        if restricted_relay(url):
+            opener = _public_opener
+        else:
+            opener = push_proxy.opener(_opener, _proxied_opener) if is_https(url) else _direct_opener
         with opener.open(request, timeout=timeout) as response:
             _note_relay_clock(url, response.headers)
             raw = response.read(MAX_RESPONSE_BYTES + 1)

@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import socket
 import time
 import types
 
@@ -1170,6 +1171,18 @@ def test_the_watch_url_is_the_relay_over_websocket():
         f"wss://push.example/v1/watch-audio/{'A' * 22}/watch"
     assert api.watch_audio._watch_audio_ws_url("http://127.0.0.1:9000", "A" * 22, "host") == \
         f"ws://127.0.0.1:9000/v1/watch-audio/{'A' * 22}/host"
+
+
+def test_cloud_watch_audio_refuses_private_dns_before_websocket_handshake(host_policy, monkeypatch):
+    host_policy("cloud", relay_allowlist=["https://push.example"])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 443)),
+    ])
+    from websockets.asyncio import client
+
+    monkeypatch.setattr(client, "connect", lambda *a, **k: pytest.fail("sent a WebSocket handshake"))
+    with pytest.raises(ValueError, match="resolve only to public"):
+        _run(api.watch_audio._connect_watch_audio_relay("wss://push.example/v1/watch-audio/grant/host", "test"))
 
 
 @pytest.mark.parametrize("config", [b"not json", b'{"input_rate": "fast"}', b'{"input_rate": 1e999}',

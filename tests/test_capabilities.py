@@ -4,6 +4,7 @@ import types
 import json
 import re
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -260,14 +261,24 @@ def test_an_unmanaged_host_reports_no_managed_key(monkeypatch):
     ("PROFILE_PLUGIN_ENABLE", "/profiles/plugin"),
     ("CONFIG_UNSET", "/config/unset"),
 ])
-def test_cloud_admin_routes_need_independent_host_flags(monkeypatch, name, route):
+def test_cloud_admin_routes_need_independent_host_flags(monkeypatch, host_policy, name, route):
     client = _client()
-    monkeypatch.setenv("CONDUIT_CLOUD_PROFILE", "1")
-    monkeypatch.setattr(api.self_update, "start_self_update", lambda *args, **kwargs: {})
-    monkeypatch.setattr(api.self_update, "self_restart", lambda *args: {})
+    host_policy("cloud")
+    actions = {
+        "/self/update": Mock(return_value={}),
+        "/self/restart": Mock(return_value={}),
+        "/self/gateway-work/restart-now": Mock(),
+        "/profiles/plugin": Mock(return_value=None),
+        "/config/unset": Mock(return_value={"removed": []}),
+    }
+    monkeypatch.setattr(api.self_update, "start_self_update", actions["/self/update"])
+    monkeypatch.setattr(api.self_update, "self_restart", actions["/self/restart"])
+    monkeypatch.setattr(api.self_update, "_restart_now", actions["/self/gateway-work/restart-now"])
+    gateway_force = Mock()
+    monkeypatch.setattr(api.self_update, "force_gateway_restart", gateway_force)
     monkeypatch.setattr(api.bot_plugin, "_profile_home", lambda name: Path("/unused"))
-    monkeypatch.setattr(api.bot_plugin, "turn_on", lambda *args: None)
-    monkeypatch.setattr(api.config_unset, "unset_config_keys", lambda body: {"removed": []})
+    monkeypatch.setattr(api.bot_plugin, "turn_on", actions["/profiles/plugin"])
+    monkeypatch.setattr(api.config_unset, "unset_config_keys", actions["/config/unset"])
 
     async def plugin_state(*args):
         return {}
@@ -275,17 +286,24 @@ def test_cloud_admin_routes_need_independent_host_flags(monkeypatch, name, route
     monkeypatch.setattr(api.bot_plugin, "bot_plugin_state", plugin_state)
 
     def post(path):
-        return client.post(f"{BASE}{path}", json={"name": "coder", "keys": ["terminal.cwd"]})
+        return client.post(f"{BASE}{path}", json={"name": "coder", "keys": ["stt.provider"]})
 
-    assert post(route).status_code == 403
-    monkeypatch.setenv(f"CONDUIT_ALLOW_{name}", "true")
-    allowed = post(route)
-    assert allowed.status_code == 200, allowed.text
-    for other in ("/self/update", "/self/restart", "/self/gateway-work/restart-now",
-                  "/profiles/plugin", "/config/unset"):
+    refused = post(route)
+    assert refused.status_code == 403 and refused.headers["cache-control"] == "no-store"
+    host_policy("cloud", **{name: True})
+    for other, action in actions.items():
         if other != route:
             refused = post(other)
             assert refused.status_code == 403 and refused.headers["cache-control"] == "no-store"
+        assert not action.mock_calls
+    if route != "/self/gateway-work/restart-now":
+        refused = post("/self/gateway-work/restart-now?force=true")
+        assert refused.status_code == 403 and refused.headers["cache-control"] == "no-store"
+        assert not actions["/self/gateway-work/restart-now"].mock_calls
+    gateway_force.assert_not_called()
+    allowed = post(route)
+    assert allowed.status_code == 200, allowed.text
+    assert len(actions[route].mock_calls) == 1
 
 
 def test_a_managed_host_says_so(monkeypatch):

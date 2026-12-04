@@ -23,10 +23,15 @@ valid origin allows none. Unset or empty, nothing changes (notifier issue 156).
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import os
 import re
+import socket
 import urllib.parse
+import urllib.request
+
+from . import host_policy
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale addresses
 _PRIVATE_SUFFIXES = (".ts.net", ".local", ".localhost", ".internal", ".lan", ".home.arpa")
@@ -59,7 +64,21 @@ def allowed_origins() -> frozenset[tuple[str, str, int]] | None:
     return frozenset(origins)
 
 
-def _check_allowed(parts: urllib.parse.SplitResult) -> None:
+def _check_allowed(parts: urllib.parse.SplitResult, policy: dict) -> None:
+    if policy.get("mode") != "personal":
+        origins = set()
+        for value in policy.get("relay_allowlist", ()):
+            try:
+                entry = _split(value)
+                if entry.scheme == "https" and entry.path in ("", "/") and "?" not in value:
+                    origins.add(_origin(entry))
+            except RelayURLError:
+                continue
+        host = parts.hostname or ""
+        if (parts.scheme != "https" or is_private(host) or (_ip(host) is not None and not _public_address(host))
+                or _origin(parts) not in origins):
+            raise RelayURLError("This host only uses public HTTPS relays in its administrator's policy.")
+        return
     allowed = allowed_origins()
     if allowed is not None and _origin(parts) not in allowed:
         raise RelayURLError(f"This host only uses the relays its administrator allows ({ALLOWLIST_ENV}).")
@@ -120,7 +139,60 @@ def is_private(host: str) -> bool:
 
 
 def _origin(parts: urllib.parse.SplitResult) -> tuple[str, str, int]:
-    return parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80)
+    port = parts.port
+    return parts.scheme, (parts.hostname or "").lower(), port if port is not None else (443 if parts.scheme == "https" else 80)
+
+
+def _public_address(address: str) -> bool:
+    ip = _ip(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (ip is not None and ip.is_global and not ip.is_multicast and not ip.is_reserved
+            and not is_private(address) and not _is_metadata(address))
+
+
+def restricted_relay(url: str) -> bool:
+    """Recheck the destination immediately before transport, including for saved relay state."""
+    parts = _split(url)
+    if parts.scheme != "https" and not is_loopback(parts.hostname or ""):
+        raise RelayURLError("The relay URL must use https://.")
+    policy = host_policy.read()
+    _check_allowed(parts, policy)
+    return policy.get("mode") != "personal"
+
+
+def connect_public(host: str, port: int, timeout: float, source_address: tuple | None = None) -> socket.socket:
+    try:
+        peers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise RelayURLError("The relay address could not be resolved.") from None
+    if not peers or any(not _public_address(peer[4][0]) for peer in peers):
+        raise RelayURLError("The relay must resolve only to public addresses.")
+    for family, kind, proto, _, address in peers:
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(address)
+            return sock
+        except OSError:
+            sock.close()
+    raise OSError("Couldn't connect to the relay.")
+
+
+class PublicRelayHTTPSHandler(urllib.request.HTTPSHandler):
+    class Connection(http.client.HTTPSConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._create_connection = self._connect_public
+
+        @staticmethod
+        def _connect_public(address, timeout, source):
+            return connect_public(*address, timeout, source)
+
+    def https_open(self, request):
+        return self.do_open(self.Connection, request, context=self._context)
 
 
 def is_https(url: str) -> bool:
@@ -135,7 +207,7 @@ def check_request_url(url: object) -> str:
         raise RelayURLError("The relay URL must not contain a query.")
     if parts.scheme != "https" and not is_loopback(parts.hostname or ""):
         raise RelayURLError("The relay URL must use https://.")
-    _check_allowed(parts)
+    _check_allowed(parts, host_policy.read())
     return url  # type: ignore[return-value]
 
 

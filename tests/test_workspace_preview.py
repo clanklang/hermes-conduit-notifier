@@ -181,14 +181,13 @@ def test_refusals(client, state, dev_port):
     assert seen == []
 
 
-def test_cloud_preview_needs_its_own_host_flag(client, state, dev_port, monkeypatch):
+def test_cloud_preview_needs_its_own_host_flag(client, state, dev_port, host_policy):
     path = f"{BASE}/workspace/preview/{dev_port}/"
-    monkeypatch.setenv("CONDUIT_CLOUD_PROFILE", "1")
+    host_policy("cloud")
     assert client.get(path).status_code == 403
-    monkeypatch.setenv("CONDUIT_ALLOW_TERMINALS", "1")
+    host_policy("cloud", TERMINALS=True)
     assert client.get(path).status_code == 403
-    monkeypatch.setenv("CONDUIT_ALLOW_TERMINALS", "0")
-    monkeypatch.setenv("CONDUIT_ALLOW_WORKSPACE_PREVIEW", "1")
+    host_policy("cloud", TERMINALS=False, WORKSPACE_PREVIEW=True)
     assert client.get(path).status_code == 200
     state["boundary"] = "/srv"
     assert client.get(path).status_code == 403

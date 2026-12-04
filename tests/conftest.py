@@ -7,6 +7,7 @@ modules are imported here first, before any test module is collected, so a
 stand-in never shadows one (notifier #321)."""
 
 import atexit
+import json
 import os
 import shutil
 import sys
@@ -42,6 +43,20 @@ del _no_home_parent
 os.environ["TZ"] = "UTC"
 if hasattr(time, "tzset"):
     time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def host_policy(tmp_path_factory, monkeypatch):
+    directory = tmp_path_factory.mktemp("managed")
+    monkeypatch.setenv("HERMES_MANAGED_DIR", str(directory))
+
+    def write(mode="personal", *, relay_allowlist=(), **features):
+        (directory / "conduit-policy.json").write_text(json.dumps({
+            "mode": mode, "features": features, "relay_allowlist": list(relay_allowlist),
+        }))
+
+    write()
+    return write
 
 
 @pytest.fixture(autouse=True)
