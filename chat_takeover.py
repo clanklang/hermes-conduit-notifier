@@ -35,6 +35,14 @@ def _loaded_version() -> str:
     """plugin.yaml's version as this copy of the module was imported, for the
     log: a process keeps the code it imported until it restarts."""
     try:
+        from .conduit.integration import paths
+
+        return paths.manifest_version()
+    except ImportError:
+        pass
+    except (OSError, RuntimeError, UnicodeDecodeError):
+        return "unknown"
+    try:
         with open(Path(__file__).with_name("plugin.yaml"), encoding="utf-8") as handle:
             for line in handle:
                 key, _, value = line.partition(":")

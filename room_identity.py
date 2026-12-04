@@ -63,7 +63,13 @@ class IdentityError(Exception):
 
 def _load_words() -> tuple[str, ...]:
     try:
-        data = (Path(__file__).resolve().parent / WORD_LIST).read_bytes()
+        from .conduit.integration import paths
+
+        word_path = paths.word_list_path(WORD_LIST)
+    except ImportError:
+        word_path = Path(__file__).resolve().parent / WORD_LIST
+    try:
+        data = word_path.read_bytes()
     except OSError:
         return ()
     if hashlib.sha256(data).hexdigest() != WORD_LIST_SHA256:

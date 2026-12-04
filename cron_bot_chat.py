@@ -252,7 +252,7 @@ def _load_profile() -> str:
     from . import session_titles
 
     try:
-        from . import _current_profile
+        from .plugin_hooks import _current_profile
 
         return _current_profile()
     except Exception:  # noqa: BLE001 — loaded without the entry module
@@ -268,7 +268,7 @@ def _run_chat(job: dict) -> Optional[str]:
     A delivery that names no execution takes the job's newest run."""
     job_id = str(job.get("id") or "")
     try:
-        from . import _job_runs, _run_chats
+        from .plugin_hooks import _job_runs, _run_chats
 
         execution = job.get("execution_id")
         chat = _run_chats.get(f"cron:{job_id}:{execution}") if execution else _job_runs.get(job_id)
@@ -313,7 +313,7 @@ def _push_note(job: dict, chat: str, name: str, report: str, key: str, for_failu
             # push does (_chat_muted). The walk lives in the plugin's entry
             # module; a copy loaded without it keeps the chat's own id.
             try:
-                from . import _compaction_ancestors
+                from .plugin_hooks import _compaction_ancestors
 
                 ancestors = _compaction_ancestors(chat)
             except Exception:  # noqa: BLE001 — the walk needs the entry module

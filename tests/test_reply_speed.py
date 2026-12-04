@@ -42,7 +42,7 @@ def _load(name, path):
 
 
 speeds = _load("conduit_push.reply_speed", ROOT / "reply_speed.py")
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 api = _load("conduit_plugin_api_reply_speed", ROOT / "dashboard" / "plugin_api.py")
 
 

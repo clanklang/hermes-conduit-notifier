@@ -12,16 +12,19 @@ from typing import Any
 
 
 def _manifest_version() -> str:
-    """The version in plugin.yaml beside this file, the one place a bump
-    edits (with dashboard/manifest.json and CHANGELOG.md). Read the way the
-    dashboard's /capabilities reads it."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin.yaml")
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            key, _, value = line.partition(":")
-            if key.strip() == "version":
-                return value.strip().strip("\"'")
-    raise RuntimeError("plugin.yaml declares no version")
+    """The version in plugin.yaml, read once at import."""
+    try:
+        from .conduit.integration import paths
+
+        return paths.manifest_version()
+    except ImportError:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin.yaml")
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                key, _, value = line.partition(":")
+                if key.strip() == "version":
+                    return value.strip().strip("\"'")
+        raise RuntimeError("plugin.yaml declares no version") from None
 
 
 # Reported on every event so the relay can expose per-gateway compatibility
@@ -261,7 +264,7 @@ def chat_root(session_id: str) -> str:
     """The first session of the chat ``session_id`` continues through
     compression; empty when it continues none, or the store can't be read."""
     try:
-        from . import _compaction_ancestors
+        from .plugin_hooks import _compaction_ancestors
         ancestors = _compaction_ancestors(session_id)
     except Exception:  # noqa: BLE001 — the push goes, threaded by its own session
         return ""

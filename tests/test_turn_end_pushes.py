@@ -46,7 +46,7 @@ def _load(name, path):
     return module
 
 
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 events = sys.modules["conduit_push.events"]
 
 
@@ -1266,8 +1266,7 @@ def test_a_compressed_chats_pushes_name_its_first_session(monkeypatch):
     # hermes-conduit#3607: Hermes' compression moves a chat to a new session;
     # the phone threads and replaces its pushes by the first one's id.
     events = sys.modules["conduit_push.events"]
-    package = sys.modules["conduit_push"]
-    monkeypatch.setattr(package, "_compaction_ancestors", lambda session_id: ["s1", "s0"] if session_id == "s2" else [],
+    monkeypatch.setattr(plugin, "_compaction_ancestors", lambda session_id: ["s1", "s0"] if session_id == "s2" else [],
                         raising=False)
     assert events.push_event("response.ready", identifier="r:1", session_id="s2")["chat"] == "s0"
     assert events.push_event("task.done", identifier="t:1", session_id="s2")["chat"] == "s0"
@@ -1276,6 +1275,6 @@ def test_a_compressed_chats_pushes_name_its_first_session(monkeypatch):
     assert "chat" not in events.push_event("approval.needed", identifier="a:1", session_id="agent:main:telegram:dm:7")
     assert "chat" not in events.push_event("response.ready", identifier="r:2", session_id="s0")
     assert events.redact_event(events.push_event("response.ready", identifier="r:3", session_id="s2"))["chat"] == "s0"
-    monkeypatch.setattr(package, "_compaction_ancestors",
+    monkeypatch.setattr(plugin, "_compaction_ancestors",
                         lambda session_id: (_ for _ in ()).throw(RuntimeError("locked")), raising=False)
     assert "chat" not in events.push_event("response.ready", identifier="r:4", session_id="s2")

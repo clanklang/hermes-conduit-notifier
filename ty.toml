@@ -2,4 +2,9 @@
 python-version = "3.11"
 
 [src]
-include = ["dev/test_lanes.py"]
+include = [
+    "__init__.py",
+    "conduit",
+    "dev/test_lanes.py",
+    "tests/test_integration_paths.py",
+]
