@@ -162,10 +162,7 @@ def restricted_relay(url: str) -> bool:
 
 
 def connect_public(host: str, port: int, timeout: float, source_address: tuple | None = None) -> socket.socket:
-    try:
-        peers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        raise RelayURLError("The relay address could not be resolved.") from None
+    peers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     if not peers or any(not _public_address(peer[4][0]) for peer in peers):
         raise RelayURLError("The relay must resolve only to public addresses.")
     for family, kind, proto, _, address in peers:
