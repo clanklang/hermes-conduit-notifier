@@ -331,7 +331,7 @@ def _e2e_module() -> Any:
     global _e2e_module_value
     with _e2e_module_lock:
         if _e2e_module_value is None:
-            path = os.path.join(core._plugin_root(), "e2e.py")
+            path = os.path.join(core._plugin_root(), "conduit", "notifications", "e2e.py")
             spec = importlib.util.spec_from_file_location("conduit_push_dashboard_e2e", path)
             if spec is None or spec.loader is None:
                 raise core.TokenError(501, "This plugin install is missing e2e.py; update the plugin")
@@ -556,7 +556,7 @@ def _pair_relay_url(raw: Any, state: Optional[Dict[str, Any]]) -> str:
 
 
 def _relay_urls() -> Any:
-    return core._plugin_package_module("relay_urls")
+    return core._plugin_package_module("conduit.notifications.relay_urls")
 
 
 def _pair_gateway_name(raw: Any, profile: Optional[str]) -> str:

@@ -1398,19 +1398,14 @@ _plugin_package_lock = threading.Lock()
 
 
 def _plugin_client() -> Any:
-    """client.py, imported as part of a package of this plugin's own files.
-
-    This module is loaded by path, outside the plugin's package, and client.py
-    imports its siblings relatively; the package here holds only what it
-    imports, and never runs the plugin's __init__ (which registers hooks).
-    """
+    """Load the client without running the gateway's entry point."""
     name = "conduit_push_dashboard_package"
     with _plugin_package_lock:
         if name not in sys.modules:
             package = types.ModuleType(name)
             package.__path__ = [core._plugin_root()]
             sys.modules[name] = package
-        return importlib.import_module(f"{name}.client")
+        return importlib.import_module(f"{name}.conduit.notifications.client")
 
 
 def _notify_self_update(job: Dict[str, Any]) -> None:
@@ -1452,7 +1447,7 @@ def _bot_name(client: Any) -> str:
     """The profile's bot name for a push (session_titles.bot_name); "" when it
     can't be read, so the push still goes out with the profile id."""
     try:
-        return importlib.import_module(f"{client.__package__}.session_titles").bot_name()
+        return importlib.import_module(f"{client.__package__.rsplit('.', 2)[0]}.session_titles").bot_name()
     except Exception:  # noqa: BLE001 — a name is never worth the notification
         logger.debug("Conduit plugin: no bot name for the update notification", exc_info=True)
         return ""

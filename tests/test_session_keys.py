@@ -14,9 +14,8 @@ import sys
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
-from events import SESSION_KEY_MAX_BYTES, approval_decision, push_event, sanitize_call, sanitize_decision  # noqa: E402
+from conduit_push.events import SESSION_KEY_MAX_BYTES, approval_decision, push_event, sanitize_call, sanitize_decision  # noqa: E402
 
 
 def _load(name, path):
@@ -150,7 +149,7 @@ def test_a_settings_request_keeps_the_session_key_whole(tmp_path, key):
 def test_every_module_applies_the_same_session_key_rule(key):
     # The stores are loaded by path by the dashboard and import nothing from
     # the plugin package, so each keeps its own copy of the rule.
-    import events
+    from conduit_push import events
 
     expected = events.session_key(key)
     assert calls_store._session_key(key) == expected

@@ -2,7 +2,9 @@ target-version = "py311"
 line-length = 100
 include = [
     "__init__.py",
-    "conduit/**/*.py",
+    "conduit/__init__.py",
+    "conduit/integration/**/*.py",
+    "conduit/notifications/**/*.py",
     "dev/test_lanes.py",
     "tests/test_integration_paths.py",
 ]

@@ -103,7 +103,7 @@ jobs:
 
       - name: Does the change touch Pulse
         # Include all plugin Python paths: Pulse imports other features and
-        # hashes every sibling Python file. Test fixtures and tooling also
+        # hashes shipped Python files. Test fixtures and tooling also
         # count. A missing diff runs the suite instead of silently skipping.
         id: pulse
         env:

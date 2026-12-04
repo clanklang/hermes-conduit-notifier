@@ -32,8 +32,8 @@ def _private_copy(name, path):
     return module
 
 
-urls = _private_copy("conduit_push._relay_urls_under_test", ROOT / "relay_urls.py")
-client = _private_copy("conduit_push._client_transport_under_test", ROOT / "client.py")
+urls = _private_copy("conduit_push.conduit.notifications._relay_urls_under_test", ROOT / "conduit" / "notifications" / "relay_urls.py")
+client = _private_copy("conduit_push.conduit.notifications._client_transport_under_test", ROOT / "conduit" / "notifications" / "client.py")
 cli = _private_copy("conduit_push._cli_under_test", ROOT / "cli.py")
 
 
@@ -175,7 +175,7 @@ def test_request_json_refuses_plain_http_off_this_machine_before_sending(monkeyp
 
 
 def _paired_client(monkeypatch, tmp_path):
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(client.pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
 
 
 def test_cli_claim_saves_the_relays_https_url_after_a_loopback_claim(monkeypatch, tmp_path):
@@ -223,7 +223,7 @@ def test_plain_http_skips_any_proxy_and_answers_are_capped(servers, monkeypatch)
     monkeypatch.setenv("HTTP_PROXY", proxy.url)
     monkeypatch.delenv("no_proxy", raising=False)
     monkeypatch.delenv("NO_PROXY", raising=False)
-    fresh = _private_copy("conduit_push._client_proxy_under_test", ROOT / "client.py")
+    fresh = _private_copy("conduit_push.conduit.notifications._client_proxy_under_test", ROOT / "conduit" / "notifications" / "client.py")
     relay = servers(lambda h: _json(h, 200, {"ok": True}))
     assert fresh.request_json(f"{relay.url}/v1/events", method="POST", credential="c", payload={}) == {"ok": True}
     assert proxy.requests == []
@@ -289,9 +289,9 @@ def test_unpair_when_not_paired_keeps_a_pairing_claimed_meanwhile(monkeypatch, t
 
 def test_unpair_when_not_paired_still_removes_a_leftover_file(monkeypatch, tmp_path):
     _paired_client(monkeypatch, tmp_path)
-    client.state_path().write_text("{}", encoding="utf-8")
+    client.pairing_state.state_path().write_text("{}", encoding="utf-8")
     assert client.unpair() is False
-    assert not client.state_path().exists()
+    assert not client.pairing_state.state_path().exists()
 
 
 @pytest.mark.parametrize("answer", [{}, [], {"credential": "", "installation_id": "i"}, {"credential": "c"}])

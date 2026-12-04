@@ -33,8 +33,9 @@ def _load(name, path):
     return module
 
 
-e2e = _load("conduit_push.e2e", ROOT / "e2e.py")
-client = _load("conduit_push.client", ROOT / "client.py")
+e2e = importlib.import_module("conduit_push.e2e")
+client = importlib.import_module("conduit_push.client")
+from conduit_push.conduit.notifications import state as pairing_state
 api = _load("conduit_plugin_api_e2e", ROOT / "dashboard" / "plugin_api.py")
 
 KID = "0123456789abcdef0123456789abcdef"
@@ -208,7 +209,7 @@ def test_a_room_reply_too_big_to_seal_whole_or_unsealable_keeps_its_rooms_id():
 
 def test_the_short_preview_is_the_body_every_push_had():
     # A deliberate copy (e2e can't import events): held equal here.
-    from events import BODY_MAX  # noqa: PLC0415
+    from conduit_push.events import BODY_MAX  # noqa: PLC0415
     assert e2e.SHORT_BODY == BODY_MAX
 
 
@@ -306,8 +307,9 @@ def test_redaction_still_applies_before_encryption(monkeypatch):
 def test_a_broken_key_never_falls_back_to_plaintext(monkeypatch, tmp_path):
     sent = _capture(monkeypatch, _state(e2e={"kid": KID, "secret": "not-base64!"}))
     saved = []
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
-    monkeypatch.setattr(client, "_write_state", lambda value, path: saved.append(value))
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "_write_state", lambda value, path: saved.append(value))
+    monkeypatch.setattr(pairing_state, "load_state", client.load_state)
     client.send_now(_clarify_event())
     assert len(saved) == 1  # the local re-keying key, minted once
     assert set(sent[0]) == {"event_id", "type", "plugin_version", "plugin_capabilities"}
@@ -318,8 +320,9 @@ def test_missing_crypto_never_falls_back_to_plaintext(monkeypatch, tmp_path):
     state = _state()
     sent = _capture(monkeypatch, state)
     saved = []
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
-    monkeypatch.setattr(client, "_write_state", lambda value, path: saved.append(value))
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "_write_state", lambda value, path: saved.append(value))
+    monkeypatch.setattr(pairing_state, "load_state", client.load_state)
 
     def unavailable(*args, **kwargs):
         raise e2e.E2EError("the cryptography package is not available")
@@ -346,7 +349,7 @@ def test_an_empty_key_record_fails_closed(monkeypatch, record):
 
 def test_a_stale_state_write_keeps_the_provisioned_key(monkeypatch, tmp_path):
     path = tmp_path / "conduit-push.json"
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(pairing_state, "state_path", lambda: path)
     stale = _state()
     del stale["e2e"]
     path.write_text(json.dumps(_state()))
@@ -371,7 +374,7 @@ def test_client_and_dashboard_agree_on_the_kid_shape():
 
 def test_a_stale_write_never_replaces_a_newer_key(monkeypatch, tmp_path):
     path = tmp_path / "conduit-push.json"
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(pairing_state, "state_path", lambda: path)
     newer = _state(e2e={"kid": "b" * 32, "secret": e2e.b64u(SECRET), "created_at": "2026-10-06T21:00:00Z"})
     path.write_text(json.dumps(newer))
     stale = _state(e2e={"kid": KID, "secret": e2e.b64u(SECRET), "created_at": "2026-10-06T20:00:00Z"})
@@ -632,8 +635,9 @@ def _new_keys():
 def client_state(state_file, monkeypatch):
     """client reads and writes state_file. load_state is patched too: other
     test modules replace it on the shared module."""
-    monkeypatch.setattr(client, "state_path", lambda: state_file)
+    monkeypatch.setattr(pairing_state, "state_path", lambda: state_file)
     monkeypatch.setattr(client, "load_state", lambda: json.loads(state_file.read_text()) if state_file.exists() else None)
+    monkeypatch.setattr(pairing_state, "load_state", client.load_state)
     return state_file
 
 
@@ -750,7 +754,7 @@ def test_a_rotation_needs_a_key(state_file, client_state):
 
 def test_a_stale_write_keeps_the_rotation_that_happened_meanwhile(monkeypatch, tmp_path):
     path = tmp_path / "conduit-push.json"
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(pairing_state, "state_path", lambda: path)
     previous = {"kid": KID, "secret": e2e.b64u(SECRET), "retired_at": "2026-10-06T21:00:00Z"}
     path.write_text(json.dumps(_state(e2e={"kid": NEW_KID, "secret": e2e.b64u(NEW_SECRET),
                                            "created_at": "2026-10-06T21:00:00Z"}, e2e_previous=previous)))
@@ -764,7 +768,7 @@ def test_a_stale_write_keeps_the_rotation_that_happened_meanwhile(monkeypatch, t
 
 def test_a_stale_write_from_the_same_second_keeps_the_stored_key(monkeypatch, tmp_path):
     path = tmp_path / "conduit-push.json"
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(pairing_state, "state_path", lambda: path)
     same_second = "2026-10-06T21:00:00Z"
     path.write_text(json.dumps(_state(e2e={"kid": NEW_KID, "secret": e2e.b64u(NEW_SECRET), "created_at": same_second})))
     client.save_state(_state(e2e={"kid": KID, "secret": e2e.b64u(SECRET), "created_at": same_second}))
@@ -1136,7 +1140,7 @@ def test_a_slot_that_cant_be_keyed_still_lets_the_push_go(monkeypatch):
 
     def unwritable(_state):
         raise OSError("read-only profile")
-    monkeypatch.setattr(client, "_redact_key", unwritable)
+    monkeypatch.setattr(client.payload, "redact_key", unwritable)
     slot = sys.modules["conduit_push.events"].slot_token("cron:default:daily")
     client.send_now({"event_id": "response:4", "type": "response.ready", "session_id": "s", "slot": slot, "body": "Hi"})
     assert "body" not in sent[0] and "slot" not in sent[0]
@@ -1330,7 +1334,7 @@ def test_the_relays_date_is_read_from_its_answers_and_refusals(relay_clock, monk
 
 
 def _approval_event(command="rm -rf build", description="Clear the build cache"):
-    events = _load("conduit_push.events", ROOT / "events.py")
+    events = importlib.import_module("conduit_push.events")
     return {
         "event_id": "approval:0123456789abcdef",
         "type": "approval.needed",

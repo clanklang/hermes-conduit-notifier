@@ -39,7 +39,7 @@ def _private_copy(name, path):
     return module
 
 
-client = _private_copy("conduit_push._client_delivery_under_test", ROOT / "client.py")
+client = _private_copy("conduit_push.conduit.notifications._client_delivery_under_test", ROOT / "conduit" / "notifications" / "client.py")
 cli = _private_copy("conduit_push._cli_delivery_under_test", ROOT / "cli.py")
 api = _private_copy("conduit_plugin_api_delivery", ROOT / "dashboard" / "plugin_api.py")
 e2e = client.e2e
@@ -112,7 +112,7 @@ class _Relay:
 @pytest.fixture()
 def paired(tmp_path, monkeypatch):
     path = tmp_path / "conduit-push.json"
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(client.pairing_state, "state_path", lambda: path)
     monkeypatch.setattr(cli, "load_state", client.load_state)
     monkeypatch.setattr(api.core, "_pairing_state_path", lambda: path)
     # Retries without the real waits.
@@ -146,7 +146,7 @@ def _event():
 
 
 def _wire_id(event):
-    return client._rekeyed(event, "delivery-test-key")["event_id"]
+    return client.payload._rekeyed(event, "delivery-test-key")["event_id"]
 
 
 @pytest.mark.parametrize("encrypted", [False, True], ids=["plain", "encrypted"])
@@ -581,11 +581,7 @@ sys.modules["hermes_constants"] = constants
 package = types.ModuleType("conduit_push")
 package.__path__ = [str(root)]
 sys.modules["conduit_push"] = package
-spec = importlib.util.spec_from_file_location("conduit_push.client", root / "client.py")
-client = importlib.util.module_from_spec(spec)
-sys.modules["conduit_push.client"] = client
-spec.loader.exec_module(client)
-client.state_path = lambda: state
+from conduit_push import client
 client.EXIT_DRAIN_S = float(sys.argv[3])
 if sys.argv[4] == "enabled-again":
     client.stop()
@@ -595,6 +591,13 @@ assert client.enqueue({"event_id": "response:0123456789abcdef", "type": "respons
 # Exits at once, as a cron job's worker does after its turn (#388).
 raise SystemExit(0)
 """
+
+
+@pytest.mark.parametrize("name", ["client", "events", "e2e", "push_proxy", "relay_urls", "keep_alive"])
+def test_notification_compatibility_imports_share_module_state(name):
+    legacy = importlib.import_module(f"conduit_push.{name}")
+    implementation = importlib.import_module(f"conduit_push.conduit.notifications.{name}")
+    assert legacy is implementation
 
 
 def _exit_right_after_enqueue(paired, tmp_path, delay, drain=3.0, load="loaded"):

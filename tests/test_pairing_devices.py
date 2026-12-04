@@ -30,7 +30,7 @@ def _private_copy(name, path):
     return module
 
 
-client = _private_copy("conduit_push._client_devices_under_test", ROOT / "client.py")
+client = _private_copy("conduit_push.conduit.notifications._client_devices_under_test", ROOT / "conduit" / "notifications" / "client.py")
 api = _private_copy("conduit_plugin_api_devices", ROOT / "dashboard" / "plugin_api.py")
 
 CODE = "ABCDE-FGH23"
@@ -49,6 +49,8 @@ def _pairing(installation, gateway, **extra):
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(api.core, "_pairing_state_path", lambda: tmp_path / "conduit-push.json")
     monkeypatch.setattr(client, "get_hermes_home", lambda: tmp_path)
+    from conduit_push.conduit.notifications import state as pairing_state
+    monkeypatch.setattr(pairing_state, "get_hermes_home", lambda: tmp_path)
     return tmp_path
 
 
@@ -463,7 +465,7 @@ def test_an_answer_releases_a_paused_pairings_parked_question_too(home, monkeypa
 
 def test_the_plugin_and_the_dashboard_name_the_device_files_alike():
     assert client.DEVICES_DIRECTORY == api.core.PAIRING_DEVICES_DIRECTORY
-    assert client._INSTALLATION_ID.pattern == api.core._INSTALLATION_ID.pattern
+    assert client.pairing_state._INSTALLATION_ID.pattern == api.core._INSTALLATION_ID.pattern
     assert client.REMOVED_DEVICES_NAME == api.pairing.REMOVED_DEVICES_NAME
 
 

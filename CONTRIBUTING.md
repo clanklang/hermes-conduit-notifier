@@ -77,7 +77,7 @@ the modules as conflicts too.
 
 A version bump changes `plugin.yaml` and `dashboard/manifest.json` together
 and adds a new entry on top of `CHANGELOG.md` (Conduit shows it as the update
-notice). `events.py` reads its version from `plugin.yaml`, and the tests check
+notice). `conduit/notifications/events.py` reads its version from `plugin.yaml`, and the tests check
 that the manifest and the changelog agree with it. Parallel PRs
 often pick the same next number, so take the next free version on main right
 before merging. CI fails a PR whose version main already has.

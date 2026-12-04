@@ -770,10 +770,10 @@ def test_a_stall_marked_on_a_pull_that_came_back_holds_the_slot(monkeypatch):
 
 def test_the_notification_goes_to_the_profile_that_asked(monkeypatch):
     sent = []
-    client = types.SimpleNamespace(__package__="conduit_push_dashboard_package",
+    client = types.SimpleNamespace(__package__="conduit_push_dashboard_package.conduit.notifications",
                                    load_state=lambda: {"credential": "c"}, send_now=sent.append)
     monkeypatch.setattr(api.self_update, "_plugin_client", lambda: client)
-    monkeypatch.setitem(sys.modules, "conduit_push_dashboard_package.events", _events())
+    monkeypatch.setitem(sys.modules, "conduit_push_dashboard_package.conduit.notifications.events", _events())
     api.self_update._notify_self_update({"id": "j1", "step": "done", "loaded_version": "0.63.0", "profile": ""})
     assert sent and sent[0]["type"] == "background_task.finished"
     assert sent[0]["title"] == "Conduit plugin updated" and "0.63.0" in sent[0]["body"]
@@ -782,15 +782,14 @@ def test_the_notification_goes_to_the_profile_that_asked(monkeypatch):
 
 def test_the_plugin_client_imports_with_its_siblings():
     client = api.self_update._plugin_client()
-    assert client.__name__ == "conduit_push_dashboard_package.client"
+    assert client.__name__ == "conduit_push_dashboard_package.conduit.notifications.client"
     assert callable(client.send_now)
 
 
 def _events():
-    spec = importlib.util.spec_from_file_location("conduit_self_update_events", ROOT / "events.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from conduit_push import events
+
+    return events
 
 
 def test_a_job_waiting_for_its_dashboard_restart_is_returned_not_replaced(monkeypatch, tmp_path):

@@ -66,7 +66,7 @@ plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 calls = plugin.calls
 live_activity = plugin.live_activity
 clarify_loop = plugin.clarify_loop
-client = _private_copy("conduit_push._client_profiles_under_test", ROOT / "client.py")
+client = _private_copy("conduit_push.conduit.notifications._client_profiles_under_test", ROOT / "conduit" / "notifications" / "client.py")
 
 _home = contextvars.ContextVar("hermes_home")
 
@@ -90,7 +90,7 @@ def profiles(tmp_path, monkeypatch):
         # The override when a profile is in scope, else the launch profile.
         return _home.get(launch)
 
-    for module in (client, calls, plugin):
+    for module in (client, client.pairing_state, calls, plugin):
         monkeypatch.setattr(module, "get_hermes_home", get_hermes_home)
     monkeypatch.setattr(live_activity, "client", client)
     monkeypatch.setattr(clarify_loop, "client", client)

@@ -189,7 +189,7 @@ def gateway(relay, restore_real_client, monkeypatch, tmp_path):
     """One registered device + claimed gateway, with the plugin state the
     real client functions read saved under a test-private path."""
     base = relay["base"]
-    monkeypatch.setattr(loop.client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(loop.client.pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
     registered = _request(base, "/v1/installations", method="POST", body={
         "bundle_id": "com.milim.relay",
         "device_token": "a" * 64,

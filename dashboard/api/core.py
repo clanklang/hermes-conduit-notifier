@@ -502,16 +502,14 @@ _push_proxy_lock = threading.Lock()
 
 
 def _push_proxy() -> Any:
-    """push_proxy.py in the plugin's folder, loaded once by path (as relay_urls.py
-    is); None when it can't be, which leaves every request as it was. A failed
-    load is tried and logged once, not on every request."""
+    """Keep the default proxy behavior when the plugin helper cannot load."""
     global _push_proxy_module, _push_proxy_failed
     with _push_proxy_lock:
         if _push_proxy_module is None and not _push_proxy_failed:
             try:
                 import importlib.util
 
-                path = os.path.join(_plugin_root(), "push_proxy.py")
+                path = os.path.join(_plugin_root(), "conduit", "notifications", "push_proxy.py")
                 spec = importlib.util.spec_from_file_location("conduit_push_dashboard_push_proxy", path)
                 if spec is None or spec.loader is None:
                     raise ImportError(f"no loader for {path}")

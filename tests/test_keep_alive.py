@@ -42,8 +42,8 @@ def _private_copy(name, path):
     return module
 
 
-keep_alive = _private_copy("conduit_push._keep_alive_under_test", ROOT / "keep_alive.py")
-client = _private_copy("conduit_push._client_keep_alive_under_test", ROOT / "client.py")
+keep_alive = _private_copy("conduit_push.conduit.notifications._keep_alive_under_test", ROOT / "conduit" / "notifications" / "keep_alive.py")
+client = _private_copy("conduit_push.conduit.notifications._client_keep_alive_under_test", ROOT / "conduit" / "notifications" / "client.py")
 
 
 def _certificate(directory):

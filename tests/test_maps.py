@@ -21,8 +21,8 @@ location, api, Phone, NOW, BASE = helpers.location, helpers.api, helpers.Phone, 
 sharing, fix, FakeClient = helpers.sharing, helpers.fix, helpers.FakeClient
 maps_host = helpers._load("conduit_push.maps_host", ROOT / "maps_host.py")
 maps = helpers._load("conduit_push.maps_tool", ROOT / "maps_tool.py")
-events = helpers._load("conduit_push.events", ROOT / "events.py")
-e2e = helpers._load("conduit_push.e2e", ROOT / "e2e.py")
+events = importlib.import_module("conduit_push.events")
+e2e = importlib.import_module("conduit_push.e2e")
 
 DEVICE = helpers.DEVICE
 
