@@ -101,6 +101,7 @@ PLUGIN_GROUPS = {
 
 CONTRACT_GROUPS = {
     "gateway": ["gateway_listener", "shared_browser"],
+    "install": ["desktop_half", "git_install", "install_scan"],
     "workers": [
         "bot_work",
         "cron_bot_chat",

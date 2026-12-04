@@ -140,13 +140,13 @@ hold the update, a README example included.
   for a person to read. Run it on a test host after changing the watch, the
   board or the coordination rules; its docstring has the command.
 
-The contract runs in three parallel lanes in Hermes's own environment:
-dashboard (including the full install scan), gateway and workers.
+The contract runs in four parallel lanes in Hermes's own environment:
+dashboard, gateway, install (including the full install scan), and workers.
 Locally (Linux or macOS), install the release or canary you want to check:
 
     ref=v0.23.6
     upstream/install-hermes.sh "$ref" /tmp/hermes
-    for lane in dashboard gateway workers; do
+    for lane in dashboard gateway install workers; do
         HERMES_REF="$ref" HERMES_BIN=/tmp/hermes/.venv/bin/hermes \
             /tmp/hermes/.venv/bin/python dev/test_lanes.py "$lane" -rfEsxX -p no:cacheprovider
     done
