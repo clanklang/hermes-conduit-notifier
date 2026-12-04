@@ -36,7 +36,7 @@ def _load_plugin():
     module = importlib.util.module_from_spec(pkg_spec)
     sys.modules[name] = module
     pkg_spec.loader.exec_module(module)
-    return module
+    return sys.modules[f"{name}.plugin_hooks"]
 
 
 api = _load_plugin_api()

@@ -62,7 +62,7 @@ def _private_copy(name, path):
     return module
 
 
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 calls = plugin.calls
 live_activity = plugin.live_activity
 clarify_loop = plugin.clarify_loop

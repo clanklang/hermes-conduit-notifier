@@ -38,7 +38,12 @@ MODULE = "plugins.memory"
 FUNCTION = "_defines_memory_provider"
 _GUARD_FLAG = "__conduit_not_a_memory_provider__"
 _SHARED = "conduit_push_memory_scan"
-HERE = Path(__file__).resolve().parent
+try:
+    from .conduit.integration import paths as _paths
+
+    HERE = _paths.plugin_root()
+except ImportError:
+    HERE = Path(__file__).resolve().parent
 
 # The module this load guarded, and whether this load counts in the tally.
 _wrapped_module: Any = None

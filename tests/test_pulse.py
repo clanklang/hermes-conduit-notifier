@@ -67,7 +67,7 @@ def _load(name, path):
     return module
 
 
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 store = _load("conduit_push.pulse_store", ROOT / "pulse_store.py")
 hermes = _load("conduit_push.pulse_hermes", ROOT / "pulse_hermes.py")
 delivery = _load("conduit_push.pulse_delivery", ROOT / "pulse_delivery.py")

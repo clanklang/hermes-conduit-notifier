@@ -33,7 +33,7 @@ def _load(name, path):
 
 
 live = _load("conduit_push.live_activity", ROOT / "live_activity.py")
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 client = sys.modules["conduit_push.client"]
 
 

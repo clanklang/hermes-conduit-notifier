@@ -63,7 +63,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-SCHEMA_PATH = Path(__file__).resolve().parent / "cards" / "card-schema.json"
+try:
+    from .conduit.integration import paths as _paths
+
+    SCHEMA_PATH = _paths.card_schema_path()
+except ImportError:
+    SCHEMA_PATH = Path(__file__).resolve().parent / "cards" / "card-schema.json"
 
 _INVALID = object()
 # No spaces, quotes, brackets or parentheses: a URL also lands inside a

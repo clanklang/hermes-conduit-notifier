@@ -67,7 +67,7 @@ def _load(name, path):
 
 room_choices = _load("conduit_push.room_choices", ROOT / "room_choices.py")
 rules = _load("conduit_push.room_rules", ROOT / "room_rules.py")
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 
 REMOTE = "room_" + "0123456789abcdef" * 2
 FURINA = {"member_id": "furina", "profile": "furina", "handle": "furina", "display_name": "Furina"}

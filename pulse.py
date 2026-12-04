@@ -178,14 +178,19 @@ def build_stamp() -> str:
     """The plugin's code as installed on disk now. Every process hosting
     chats loads it once, so after an install the ones started before it run
     the old code until restarted."""
-    digest = hashlib.sha256()
-    for path in sorted(Path(__file__).parent.glob("*.py")):
-        try:
-            info = path.stat()
-        except OSError:
-            continue
-        digest.update(f"{path.name}:{info.st_mtime_ns}:{info.st_size};".encode())
-    return digest.hexdigest()[:12]
+    try:
+        from .conduit.integration import paths
+
+        return paths.build_stamp()
+    except ImportError:
+        digest = hashlib.sha256()
+        for path in sorted(Path(__file__).parent.glob("*.py")):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            digest.update(f"{path.name}:{info.st_mtime_ns}:{info.st_size};".encode())
+        return digest.hexdigest()[:12]
 
 
 _build = build_stamp()

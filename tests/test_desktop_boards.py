@@ -96,9 +96,9 @@ def _plugin():
         package = types.ModuleType("conduit_push")
         package.__path__ = [str(ROOT)]
         sys.modules["conduit_push"] = package
-    plugin = sys.modules.get("conduit_push.__init__")
+    plugin = sys.modules.get("conduit_push.plugin_hooks")
     if plugin is None:
-        spec = importlib.util.spec_from_file_location("conduit_push.__init__", ROOT / "__init__.py")
+        spec = importlib.util.spec_from_file_location("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
         plugin = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = plugin
         spec.loader.exec_module(plugin)

@@ -51,7 +51,7 @@ def _load(name, path):
 
 
 sources = _load("conduit_push.reply_sources", ROOT / "reply_sources.py")
-plugin = _load("conduit_push.__init__", ROOT / "__init__.py")
+plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 api = _load("conduit_plugin_api_reply_sources", ROOT / "dashboard" / "plugin_api.py")
 Store = sources.ReplySourcesStore
 
