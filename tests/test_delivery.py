@@ -5,8 +5,11 @@ import os
 import contextvars
 import http.server
 import importlib.util
+import io
 import json
 import pathlib
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -182,6 +185,48 @@ def test_no_connection_is_retried_like_a_relay_failure(paired, monkeypatch):
     _deliver(_event())
 
     assert len(relay.event_ids) == 1 and not failures
+
+
+def test_cloud_delivery_retries_transient_dns_failure(paired, host_policy, monkeypatch):
+    paired([], relay_url="https://relay.example")
+    host_policy("cloud", relay_allowlist=["https://relay.example"])
+    lookups = []
+    connected = []
+    requests = []
+
+    def resolve(host, port, *, type):
+        lookups.append((host, port))
+        if len(lookups) == 1:
+            raise socket.gaierror(socket.EAI_AGAIN, "temporary resolver failure")
+        return [(socket.AF_INET, type, 6, "", ("8.8.8.8", port))]
+
+    class Sock:
+        def settimeout(self, timeout):
+            pass
+
+        def setsockopt(self, level, option, value):
+            pass
+
+        def connect(self, address):
+            connected.append(address)
+
+        def sendall(self, data):
+            requests.append(data)
+
+        def makefile(self, mode):
+            return io.BytesIO(b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n{"accepted":true}')
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket, "socket", lambda *args: Sock())
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", lambda context, sock, **kwargs: sock)
+
+    assert client._deliver(_event(), sleep=lambda _: None)
+    assert lookups == [("relay.example", 443)] * 2
+    assert connected == [("8.8.8.8", 443)]
+    assert requests[0].startswith(b"POST /v1/events HTTP/1.1\r\n")
 
 
 def test_retries_give_up_after_the_budget(paired, monkeypatch):
