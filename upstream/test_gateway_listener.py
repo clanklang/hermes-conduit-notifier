@@ -164,7 +164,7 @@ class _FakeModel(BaseHTTPRequestHandler):
 class Listener:
     """The gateway's listener: Conduit's socket, signed in with the Webapp's session token."""
 
-    def __init__(self, port: int, home: Path, speech: FakeSpeechServer, managed: Path) -> None:
+    def __init__(self, port: int, home: Path, speech: Optional[FakeSpeechServer], managed: Optional[Path] = None) -> None:
         self.port = port
         self.home = home
         self.speech = speech
