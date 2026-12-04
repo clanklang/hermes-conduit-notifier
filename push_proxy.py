@@ -8,7 +8,7 @@ proposed by aminrpg).
 
 The rule is simple: the setting applies wherever this plugin would follow
 HTTPS_PROXY, and only there. HTTPS and WSS requests go through it; plain HTTP
-and WS (loopback, a LAN or Tailscale pairing claim, a speech server on the
+and WS (a loopback pairing claim, a speech server on the
 LAN) never do, and a host NO_PROXY names is reached directly. Openers that
 never take a proxy (the room bridge's replay to this Hermes' own API server)
 stay that way.

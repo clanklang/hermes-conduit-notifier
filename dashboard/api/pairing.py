@@ -605,7 +605,7 @@ def _claim_pairing(relay_url: str, code: str, gateway_name: str) -> Dict[str, An
         "Accept": "application/json", "Content-Type": "application/json",
         "User-Agent": f"Hermes-Conduit-Notifier/{capabilities._plugin_version() or 'unknown'}"})
     try:
-        # A plain-HTTP claim (LAN or Tailscale) skips any proxy, which would see the code in clear.
+        # A loopback HTTP claim must not send its code to a proxy.
         opener = watch_tools._https_relay_opener() if _relay_urls().is_https(relay_url) \
             else watch_tools._direct_relay_opener
         with opener.open(request, timeout=PAIR_TIMEOUT_S) as response:
@@ -714,8 +714,7 @@ def pair_profile(body: Any, profile: Optional[str] = None, path: Any = None,
     relay_url = _pair_relay_url(body.get("relay_url"), core._load_pairing_state(path))
     relay_urls = _relay_urls()
     try:
-        # Plain http:// only to a LAN or Tailscale address, before the code is spent.
-        relay_urls.check_claim_base(relay_url)
+        relay_url = relay_urls.check_claim_base(relay_url)
     except relay_urls.RelayURLError as exc:
         raise core.TokenError(400, str(exc))
     gateway_name = _pair_gateway_name(body.get("gateway_name"), profile)
@@ -741,7 +740,7 @@ def pair_profile(body: Any, profile: Optional[str] = None, path: Any = None,
     if device_name:
         state["device_name"] = device_name
     # The relay may name its canonical URL: kept when it is HTTPS on the same
-    # origin, or on any origin after a claim over a LAN or Tailscale address.
+    # origin, or on any origin after a claim to a private relay.
     try:
         state["relay_url"] = relay_urls.paired_relay_url(claimed.get("relay_url"), relay_url)
     except relay_urls.RelayURLError as exc:

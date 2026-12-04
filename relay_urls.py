@@ -3,11 +3,8 @@
 Shared by `hermes conduit-push pair` (client.py) and the dashboard's pairing
 route, so both pairing paths apply the same rules:
 
-- Every request that carries a credential goes to an HTTPS relay. Plain HTTP
-  is allowed only to this machine (loopback), where nothing crosses a network.
-- A pairing claim may also use plain HTTP to a private address (LAN, Tailscale,
-  link-local). Self-hosters pair against their relay that way; the relay then
-  answers with its HTTPS PUBLIC_URL, which is what gets saved.
+- Pairing codes and credentials go to an HTTPS relay. Plain HTTP is allowed
+  only to this machine (loopback), where nothing crosses a network.
 - The saved relay is the one the relay names when it is a valid HTTPS URL on
   the same origin as the claim, or on any origin when the claim went to a
   private address. Otherwise the claimed URL itself is kept, if it is fit to
@@ -34,9 +31,7 @@ import urllib.parse
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale addresses
 _PRIVATE_SUFFIXES = (".ts.net", ".local", ".localhost", ".internal", ".lan", ".home.arpa")
 # Cloud instance metadata services: no relay lives there, so no URL may name
-# one, over any scheme. This checks the name as written, not what it resolves
-# to; a LAN that spoofs DNS for a local name is already trusted by a plain-HTTP
-# claim (see the module doc).
+# one, over any scheme. This checks the name as written, not what it resolves to.
 _METADATA = {ipaddress.ip_address(a) for a in ("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254")}
 _METADATA_NAMES = ("metadata.google.internal", "metadata", "instance-data", "instance-data.ec2.internal")
 
@@ -108,7 +103,9 @@ def _ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
 def is_loopback(host: str) -> bool:
     host = host.lower().rstrip(".")
     ip = _ip(host)
-    return ip.is_loopback if ip is not None else host == "localhost" or host.endswith(".localhost")
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback if ip is not None else host == "localhost"
 
 
 def is_private(host: str) -> bool:
@@ -143,17 +140,8 @@ def check_request_url(url: object) -> str:
 
 
 def check_claim_base(url: object) -> str:
-    """The relay base to claim a pairing code at, without trailing slashes.
-
-    HTTPS anywhere, or plain HTTP to a private address. No query.
-    """
-    parts = _split(url)
-    if parts.query or "?" in url:  # type: ignore[operator]
-        raise RelayURLError("The relay URL must not contain a query.")
-    if parts.scheme != "https" and not is_private(parts.hostname or ""):
-        raise RelayURLError("The relay URL must use https:// (plain http:// only works for a LAN or Tailscale address).")
-    _check_allowed(parts)
-    return url.rstrip("/")  # type: ignore[union-attr]
+    """The relay base to claim a pairing code at, without trailing slashes."""
+    return check_request_url(url).rstrip("/")
 
 
 def paired_relay_url(returned: object, claimed: str) -> str:

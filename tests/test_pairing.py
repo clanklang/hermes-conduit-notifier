@@ -335,18 +335,20 @@ def test_the_route_answers_without_the_credential(monkeypatch, tmp_path):
     assert bad.status_code == 400
 
 
-def test_a_plain_http_relay_on_a_public_address_is_refused_before_claiming(tmp_path):
+@pytest.mark.parametrize("relay_url", ["http://relay.example", "http://100.101.102.103:8787",
+                                      "http://192.168.1.10:8787", "http://relay.tail1234.ts.net:8787"])
+def test_a_plain_http_relay_off_loopback_is_refused_before_claiming(tmp_path, relay_url):
     calls = []
     with pytest.raises(api.core.TokenError) as raised:
-        api.pairing.pair_profile({"pairing_code": CODE, "relay_url": "http://relay.example"}, path=tmp_path / "s.json",
+        api.pairing.pair_profile({"pairing_code": CODE, "relay_url": relay_url}, path=tmp_path / "s.json",
                          claim=_recording_claim(calls))
     assert raised.value.status == 400 and "https://" in str(raised.value)
     assert calls == []
 
 
-@pytest.mark.parametrize("claim_at", ["http://100.101.102.103:8787", "http://192.168.1.10:8787",
-                                      "http://relay.tail1234.ts.net:8787", "https://relay.tail1234.ts.net"])
-def test_a_self_hosted_relay_is_claimed_over_the_lan_and_saved_at_its_https_url(tmp_path, claim_at):
+@pytest.mark.parametrize("claim_at", ["http://127.0.0.1:8787", "http://[::1]:8787",
+                                      "https://192.168.1.10:8787", "https://relay.tail1234.ts.net"])
+def test_a_self_hosted_relay_is_claimed_and_saved_at_its_https_url(tmp_path, claim_at):
     path = tmp_path / "s.json"
     calls = []
     api.pairing.pair_profile({"pairing_code": CODE, "relay_url": claim_at}, path=path,
