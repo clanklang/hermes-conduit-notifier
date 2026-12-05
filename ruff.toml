@@ -7,6 +7,7 @@ include = [
     "conduit/integration/**/*.py",
     "conduit/notifications/**/*.py",
     "conduit/rooms/**/*.py",
+    "conduit/work/**/*.py",
     "dev/test_lanes.py",
     "tests/test_integration_paths.py",
 ]
