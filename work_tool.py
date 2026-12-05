@@ -70,6 +70,12 @@ from urllib.parse import quote, unquote
 from . import (degraded, directory_tool, hermes_store, room_rules, room_work, screen_lock, stamps, work_broker,
                work_coord, work_models, work_store, work_trees, work_watch)
 
+from .conduit.work import related_work
+from .conduit.work.related_work import (_GENERIC, _WORKTREE, _apart, _covers, _files, _from_call, _related, _similar,
+                                        _task_words, _words)
+from .conduit.work.step_summaries import _masked, _summary
+from .conduit.work.work_text import _ago, _cut
+
 logger = logging.getLogger("hermes.plugins.conduit_push")
 
 TOOLSET = "conduit"
@@ -165,20 +171,6 @@ NOTE_CHARS = 8000
 DIGEST_HEARD_ITEMS = 6
 READ_MESSAGES = 12
 READ_MESSAGE_CHARS = 1500
-LOOKALIKE = 0.5
-LOOKALIKE_RECENT_S = 600.0
-# Related work (Eric 2026-11-10: "identify work that can potentially belong
-# in a related workstream"): a new task is also held against what each open
-# workstream covers, its instructions, its folder and the files it named or
-# reported changing, and against work that settled this long ago, which a
-# send picks up again. A title alone matches only the work of the last
-# LOOKALIKE_RECENT_S, as before.
-RELATED_RECENT_S = 6 * 3600.0
-RELATED_WORDS = 4        # shared words of the two tasks, when nothing else ties them
-RELATED_WORDS_HERE = 3   # in the same folder or repository
-RELATED_SHARE = 0.5      # of the shorter task's words
-COVERS_GOAL_CHARS = 110
-COVERS_FILES = 4
 # What the coordinator's update carries of a report; the rest is in its chat.
 WAKE_REPORT_CHARS = 300
 PROGRESS_STEPS = 12
@@ -2584,12 +2576,6 @@ def _answered_question(home: Path, work: work_store.Work, answer: str, since: Op
     return bool(work.session_id) and calls.answer_in_writing(home, work.session_id, answer, asked_before=since)
 
 
-def _from_call(work: work_store.Work) -> str:
-    """"phone" or "watch" for a job a voice call started (M5), else ""."""
-    by = (work.requested_by or {}).get("by") if isinstance(work.requested_by, dict) else None
-    return by if work.kind == "workstream" and by in work_store.CALL_VIA else ""
-
-
 def _call_of(work: work_store.Work) -> str:
     """"phone" or "watch" for any job a call started: a call's job, or a
     coordinator's workstream a call kept with the Bot Chat started."""
@@ -2974,7 +2960,6 @@ END_BYPASS_BUDGET_S = 20.0
 # A workstream whose session this turned approvals off in (_yolo).
 _YOLO_SET = "yolo_set:"
 # A workstream's own git worktree (work_trees), as JSON.
-_WORKTREE = "worktree:"
 
 
 def _worktree_of(store: work_store.Store, ref: str) -> Optional[dict]:
@@ -7338,271 +7323,6 @@ def flush_wakes() -> None:
             timer.cancel()
         _send_wake(Path(home), coordinator)
 
-
-# Helpers
-
-
-def _summary(args: Any) -> str:
-    """A step's arguments in a line, with credential-shaped text masked."""
-    return _masked(_raw_summary(args))
-
-
-# An Authorization header's credential, and any long token-like run: masked
-# whole by the plugin itself before Hermes' redactor sees the text.
-_AUTH_HEADER = re.compile(r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?(?:[a-z]+\s+)?)[^\s\"',]{8,}")
-# A bearer credential: one with a digit from 8 characters, any from 16, so
-# prose ("bearer tokens") stays as written.
-_BEARER = re.compile(r"(?i)\b(bearer\s+)(?:(?=\S*\d)[A-Za-z0-9_\-+/=.~]{8,}|[A-Za-z0-9_\-+/=.~]{16,})")
-_TOKENISH = re.compile(r"[A-Za-z0-9_\-+/=.~]{24,}")
-# A long run made of words stays: a path, a file or a branch name, whose
-# pieces are short words or numbers (the workstream
-# needs them to carry on). A token has a long piece or one of letters and
-# digits mixed any other way; a hash is one long piece and a UUID's pieces mix them, so
-# both are masked too. A run of only punctuation (a line of dots) stays.
-_RUN_PIECES = re.compile(r"[/._~\-]+")
-# A word, a number, or a word with a short number after it (python3, v2,
-# x64, sha256), or one ending in "++" (a C++ include path's c++); letters
-# and digits mixed any other way read as a token.
-_WORD_PIECE = re.compile(r"[A-Za-z]+[0-9]{0,5}(?:\+\+)?|[0-9]+")
-
-
-def _plugin_masked(text: str) -> str:
-    """``text`` with the credentials the plugin's own patterns know masked
-    whole: an Authorization header's value, a bearer token, a long
-    token-like run."""
-    text = _AUTH_HEADER.sub(lambda m: f"{m.group(1)}***", text)
-    text = _BEARER.sub(lambda m: f"{m.group(1)}***", text)
-    return _TOKENISH.sub(lambda m: m.group(0) if _worded(m.group(0)) or not re.search(r"[A-Za-z0-9]", m.group(0))
-                         else "***", text)
-
-
-def _worded(run: str) -> bool:
-    pieces = [piece for piece in _RUN_PIECES.split(run) if piece]
-    return bool(pieces) and all(len(piece) <= 16 and _WORD_PIECE.fullmatch(piece) for piece in pieces)
-
-
-def _masked(text: str) -> str:
-    """Text with credentials masked whole, for a hand-off and the steps
-    shown with it (issue 2542). Hermes' redactor shows a token's first 6
-    and last 4 characters and leaves an unprefixed one alone, so the plugin
-    masks auth headers and long token-like runs first; the redactor, where
-    there is one, then catches what it knows by name (``api_key=...``), on
-    even when the host turned redaction off, and with its sentinel rather
-    than a head and tail where this Hermes has one."""
-    text = _plugin_masked(text)
-    try:
-        from agent.redact import redact_sensitive_text
-    except Exception:  # noqa: BLE001 — no redactor here: the plugin's masking is all
-        return text
-    for kwargs in ({"force": True, "file_read": True, "secret_file": True}, {"force": True}, {}):
-        try:
-            return redact_sensitive_text(text, **kwargs)
-        except TypeError:
-            continue  # an older Hermes without these options
-        except Exception:  # noqa: BLE001 — a redactor that fails leaves the plugin's masking
-            return text
-    return text
-
-
-def _raw_summary(args: Any) -> str:
-    if isinstance(args, dict):
-        for key in ("command", "path", "query", "url", "name", "action"):
-            value = args.get(key)
-            if isinstance(value, str) and value.strip():
-                return f"{key}: {value.strip()}"
-        try:
-            return json.dumps(args, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            return ""
-    return str(args or "")
-
-
-_COMMON = frozenset("the and for with from into about this that what why how check find look work task make "
-                    "please can you our your".split())
-# Words too generic to make two titles the same task (still searchable).
-_GENERIC = frozenset("count list show get latest current version versions file files etc usr var tmp home root "
-                     "run running status info number total size new old".split())
-
-
-_FILE = re.compile(r"(?<![\w.-])(?:[\w.~-]+/)*[\w-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w-])")
-# Endings that are a sentence's or a site's, not a file's.
-_NOT_FILES = frozenset("com org net io dev app ai e.g i.e etc".split())
-# Files most tasks in a project mention: sharing one doesn't make two tasks one.
-_EVERYWHERE = frozenset("readme.md changelog.md todo.md agents.md claude.md package.json".split())
-
-
-def _files(text: Any) -> set[str]:
-    """The file names a text mentions (export.py, docs/api-status.md as
-    api-status.md), lowercased."""
-    names = set()
-    for found in _FILE.findall(str(text or "").replace("\\", "/")):
-        name = found.rsplit("/", 1)[-1].lower()
-        # "a.m" and "u.s" are prose; a path says a one-letter name is a file.
-        prose = "/" not in found and all(len(part) == 1 for part in name.split("."))
-        if (name not in _NOT_FILES and name.rsplit(".", 1)[-1] not in _NOT_FILES
-                and not name.replace(".", "").isdigit() and not prose):
-            names.add(name)
-    return names
-
-
-def _task_words(*texts: Any) -> set[str]:
-    """A task's words with its file names left out: "py" and "md" would
-    otherwise tie tasks on different files."""
-    def folders(found: Any) -> str:  # auth/callback.py keeps "auth", a long path only its last folder
-        return found.group(0).rpartition("/")[0].rpartition("/")[2] + " "
-
-    return set().union(*(_words(_FILE.sub(folders, str(text or "").replace("\\", "/"))) for text in texts)) - _GENERIC
-
-
-def _flat(path: Any) -> str:
-    """A folder's path as it compares: a Windows host's the same way."""
-    return str(path or "").replace("\\", "/").rstrip("/")
-
-
-def _apart(store: work_store.Store, cwd: str, here: str, work: work_store.Work) -> bool:
-    """Whether a new task in cwd (repository here) is known to be somewhere
-    else than a workstream: another repository, or folders of one
-    repository that don't hold each other. A workstream in a worktree says
-    its repository, not its folder."""
-    here, folder = _flat(here), _flat(_folder(work))
-    if not here or not folder:
-        return False
-    if here != folder:
-        return True
-    mine, theirs = _flat(cwd), _flat(work.cwd)
-    if not (mine + "/").startswith(here + "/") or not (theirs + "/").startswith(here + "/"):
-        return False
-    try:
-        if store.get_meta(_WORKTREE + work.ref):
-            return False
-    except Exception:  # noqa: BLE001 — unknown, so not known to be apart
-        return False
-    return not ((mine + "/").startswith(theirs + "/") or (theirs + "/").startswith(mine + "/"))
-
-
-def _work_files(store: work_store.Store, work: work_store.Work) -> list[str]:
-    """The files a workstream reported changing, newest first, then the
-    ones its instructions name."""
-    names: list[str] = []
-    try:
-        changed = store.events(work.ref, kinds=("changed",), limit=8)
-    except Exception:  # noqa: BLE001 — its instructions still say what it covers
-        changed = []
-    for text in [event.get("text") for event in reversed(changed)] + [work.goal]:
-        for name in sorted(_files(text)):
-            if name not in names:
-                names.append(name)
-    return names
-
-
-def _folder(work: work_store.Work) -> str:
-    return (work.repo or work.cwd or "").rstrip("/")
-
-
-def _covers(store: work_store.Store, work: work_store.Work) -> str:
-    """What a workstream covers, for its line in the Bot Chat's note: its
-    task in a few words, where it works and the files it has touched, so a
-    follow-up or a related task is sent to it rather than started again."""
-    parts = []
-    goal = " ".join(work.goal.split())
-    if goal and goal.casefold() != work.title.casefold():
-        parts.append(f"its task: {_cut(goal, COVERS_GOAL_CHARS)}")
-    folder = _folder(work)
-    if folder:
-        parts.append("in " + "/".join(folder.split("/")[-2:]))
-    files = _work_files(store, work)[:COVERS_FILES]
-    if files:
-        parts.append("files: " + ", ".join(files))
-    return "; ".join(parts)
-
-
-def _related(store: work_store.Store, title: str, instructions: str, cwd: str) -> list[tuple[work_store.Work, str]]:
-    """The bot's open workstreams a new task looks like or belongs with,
-    each with why, the surest first: the same title words (work that is
-    running, or of the last LOOKALIKE_RECENT_S), a file both name (unless they are known to be in
-    different folders), or tasks that share most of their words (fewer when
-    both are in one folder)."""
-    now = time.time()
-    mine = _words(title) - _GENERIC
-    task = _task_words(title, instructions)
-    files = _files(title) | _files(instructions)
-    here = (work_trees.repo_root(cwd) or cwd).rstrip("/") if cwd else ""
-    open_work = {work.ref: work for work in store.list(active_only=True, limit=500)}
-    open_work.update({work.ref: work for work in store.list(changed_since=now - RELATED_RECENT_S, limit=500)})
-    found: list[tuple[int, float, work_store.Work, str]] = []
-    for work in open_work.values():
-        if work.kind != "workstream" or _from_call(work) or work.closed_at:
-            continue
-        fresh = work.active or work.updated_at >= now - LOOKALIKE_RECENT_S
-        if fresh and _similar(mine, _words(work.title) - _GENERIC):
-            found.append((0, -work.updated_at, work, "its title is nearly the same"))
-            continue
-        # config.py in another repository, or another part of this one, is another file.
-        apart = _apart(store, cwd, here, work)
-        both = [] if apart else sorted((files - _EVERYWHERE) & set(_work_files(store, work)))
-        if both:
-            found.append((1, -work.updated_at, work, "it works on " + ", ".join(both[:3])))
-            continue
-        theirs = _task_words(work.title, work.goal)
-        shared = task & theirs
-        numbers = {word for word in task if any(ch.isdigit() for ch in word)}
-        if numbers and not numbers & theirs and {word for word in theirs if any(ch.isdigit() for ch in word)}:
-            continue  # different ports, issues or versions: different tasks
-        same_place = bool(here and _flat(here) == _flat(_folder(work)) and not apart)
-        need = RELATED_WORDS_HERE if same_place else RELATED_WORDS
-        if len(shared) >= need and len(shared) / max(1, min(len(task), len(theirs))) >= RELATED_SHARE:
-            words = ", ".join(sorted(shared, key=lambda word: (-len(word), word))[:4])
-            found.append((2, -work.updated_at, work,
-                          f"its task shares {words}" + (", in the same folder" if same_place else "")))
-    found.sort(key=lambda item: item[:2])
-    return [(work, why) for _, _, work, why in found]
-
-
-_SHORT_WORDS = frozenset("on in to of is it up at be do as or if by an my we so no me us am go".split())
-
-
-def _words(value: Any) -> set[str]:
-    # A version stays one word ("3.12"), so 3.11 and 3.12 differ.
-    return {word for word in re.findall(r"[a-z0-9]+(?:\.[0-9]+)*", str(value or "").lower())
-            if (len(word) > 2 or word[0].isdigit() or (len(word) == 2 and word not in _SHORT_WORDS))
-            and word not in _COMMON}
-
-
-def _similar(a: set[str], b: set[str]) -> bool:
-    """Titles that share most of their words, and at least two of them (or
-    the same one-word title): one word in common ("version", "port") isn't
-    the same task, and neither are titles naming different numbers."""
-    if not a or not b:
-        return False
-    numbers_a = {word for word in a if any(ch.isdigit() for ch in word)}
-    numbers_b = {word for word in b if any(ch.isdigit() for ch in word)}
-    if numbers_a and numbers_b and not numbers_a & numbers_b:
-        return False  # different ports, issues or versions: different tasks
-    shared = len(a & b)
-    if len(a) == len(b) == 1:
-        return shared == 1  # the same one-word title
-    return shared >= 2 and shared / min(len(a), len(b)) >= LOOKALIKE
-
-
-def _cut(value: Any, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _ago(when: float) -> str:
-    seconds = max(0, int(time.time() - when))
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{seconds // 60} min ago"
-    if seconds < 86400:
-        return f"{seconds // 3600} h ago"
-    return f"{seconds // 86400} d ago"
-
-
-# Run work in Linked Rooms (Eric 2026-11-07) -------------------------------------------------------
-#
-# In a group room with other people's agents whose owner turned on Run work (room_choices.run_work), the bot's
 # work starts through conduit_room_work, in the rooms toolset (room_setup keeps it in every room ceiling, and the
 # room rules let it through only there). Each start, and each message to running work, asks the owner on their
 # phone first (a room's work ask, present_store.ask_room_work): Start, Change it (start with the owner's words) or
