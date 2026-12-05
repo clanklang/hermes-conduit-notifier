@@ -2874,7 +2874,7 @@ def test_pulses_merged_row_markers_are_hermes_own():
 def test_pulse_tells_a_summary_by_the_same_header_as_the_other_readers():
     # Pulse matches LCM-X's header in SQL; work_coord and artifacts_index by
     # its regex. Both agree on every header LCM-X writes.
-    pattern = re.search(r'LCM_SUMMARY_HEADER = re\.compile\(r"(.*)"\)', (ROOT / "work_coord.py").read_text()).group(1)
+    pattern = importlib.import_module("conduit_push.work_coord").LCM_SUMMARY_HEADER
     samples = ["[Recent Summary (d0, node 342)]\nx", "[Session Arc Summary (d1, node 22)]\nx",
                "[Durable Summary (d2, node 7)]\nx", "[Depth-12 Summary (d12, node 9001)]\nx",
                "[Session Arc Summary quoted]\nx", "[Recent Summary (dx, node 1)]\nx",
