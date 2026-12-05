@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ... import sealing as sealing  # ty: ignore[import-not-found]
 from . import (
     link_invites,
     link_mailbox,
