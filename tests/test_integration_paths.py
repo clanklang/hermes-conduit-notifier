@@ -60,7 +60,9 @@ def test_room_shim_uses_packaged_module() -> None:
     assert legacy is packaged
 
 
-@pytest.mark.parametrize("name", ["work_broker", "work_models", "work_trees", "work_watch"])
+@pytest.mark.parametrize(
+    "name", ["work_broker", "work_models", "work_trees", "work_watch", "workspace_git"]
+)
 def test_work_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.work.{name}")
     legacy = importlib.import_module(f"conduit_push.{name}")
