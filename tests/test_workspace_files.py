@@ -706,7 +706,7 @@ def test_a_move_across_disks_that_copies_only_part_says_where_the_part_is(tree, 
         pathlib.Path(target, "a.txt").write_text("a")
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(wf.shutil, "move", half)
+    monkeypatch.setattr(shutil, "move", half)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().move(str(tree), str(tree / "docs" / "part"), str(tree), "part")
     left = [n for n in os.listdir(tree) if n.startswith(".conduit-")]
@@ -718,7 +718,7 @@ def test_a_move_across_disks_that_copies_only_part_says_where_the_part_is(tree, 
         os.mkdir(target)
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(wf.shutil, "move", none)
+    monkeypatch.setattr(shutil, "move", none)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().move(str(tree), str(tree / "docs" / "part"), str(tree), "part")
     assert exc.value.status == 403 and not [n for n in os.listdir(tree) if n.startswith(".conduit-")]
@@ -727,7 +727,7 @@ def test_a_move_across_disks_that_copies_only_part_says_where_the_part_is(tree, 
         pathlib.Path(target).write_text("")
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(wf.shutil, "move", a_file)
+    monkeypatch.setattr(shutil, "move", a_file)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().move(str(tree), str(tree / "docs" / "part" / "a.txt"), str(tree), "a.txt")
     assert exc.value.status == 403 and not [n for n in os.listdir(tree) if n.startswith(".conduit-")]
@@ -956,7 +956,7 @@ def test_a_copy_never_lands_on_a_file_that_appeared_meanwhile(tree, monkeypatch)
         (tree / "notes copy.txt").write_text("someone else's\n")
         return copy2(source, target, **kwargs)
 
-    monkeypatch.setattr(wf.shutil, "copy2", taken_meanwhile)
+    monkeypatch.setattr(shutil, "copy2", taken_meanwhile)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().duplicate(str(tree), str(tree / "notes.txt"))
     assert exc.value.status == 409 and (tree / "notes copy.txt").read_text() == "someone else's\n"
@@ -987,7 +987,7 @@ def test_a_folder_copy_that_fails_or_finds_its_name_taken_removes_nothing_it_did
         (tree / "docs copy" / "theirs.md").write_text("someone else's\n")
         return copytree(source, target, **kwargs)
 
-    monkeypatch.setattr(wf.shutil, "copytree", taken_meanwhile)
+    monkeypatch.setattr(shutil, "copytree", taken_meanwhile)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().duplicate(str(tree), str(tree / "docs"))
     assert exc.value.status == 409
