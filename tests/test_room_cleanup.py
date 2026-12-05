@@ -55,6 +55,7 @@ def _load(name, path):
 
 
 cleanup = _load("conduit_push.room_cleanup", ROOT / "room_cleanup.py")
+cleanup_store = sys.modules["conduit_push.conduit.rooms.cleanup_store"]
 # What a disband's cleanup runs on, before the tests below run it inline.
 IN_BACKGROUND = cleanup._in_background
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_room_cleanup", ROOT / "dashboard" / "plugin_api.py")
@@ -608,6 +609,7 @@ def test_a_store_locked_at_disband_still_ends_the_chats_hermes_prunes(guard, mon
         return select(path, sql, params)
 
     monkeypatch.setattr(cleanup, "_select", locked_roster)
+    monkeypatch.setattr(cleanup_store, "_select", locked_roster)
     with caplog.at_level(logging.WARNING, logger=cleanup.__name__):
         _disband(guard, "with-laifu")
 
@@ -900,7 +902,7 @@ def test_a_store_the_sweep_cant_read_is_a_warning_and_the_others_are_swept(herme
 
 
 def test_the_sweep_looks_rooms_up_in_batches(hermes, monkeypatch):
-    monkeypatch.setattr(cleanup, "ROOMS_PER_QUERY", 2)
+    monkeypatch.setattr(cleanup_store, "ROOMS_PER_QUERY", 2)
     furina = _home(hermes, "furina")
     for index, room_id in enumerate(("gone-a", "gone-b", "gone-c")):
         _room(hermes.root / "state.db", room_id, [FURINA, LAIFU], disbanded_at=2.0 + index)
@@ -958,7 +960,7 @@ def test_forget_keeps_a_chat_whose_turn_is_still_finishing(hermes, held):
 
 
 def test_forget_finds_the_rooms_chats_among_many(hermes, monkeypatch):
-    monkeypatch.setattr(cleanup, "MAX_ROOM_SESSIONS", 2)
+    monkeypatch.setattr(cleanup_store, "MAX_ROOM_SESSIONS", 2)
     furina = _home(hermes, "furina")
     for room_id in ("room-a", "room-b", "room-c"):
         _room_session(furina, f"f-{room_id}", room_id)
