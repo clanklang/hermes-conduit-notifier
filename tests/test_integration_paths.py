@@ -277,3 +277,28 @@ def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
     ]
 
     assert [n for n in public if not hasattr(store, n)] == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pulse_asks",
+        "pulse_brief",
+        "pulse_claims",
+        "pulse_dates",
+        "pulse_delivery",
+        "pulse_evidence",
+        "pulse_host",
+        "pulse_hours",
+        "pulse_prefs",
+        "pulse_push",
+        "pulse_quiet",
+        "pulse_spots",
+        "pulse_tools",
+    ],
+)
+def test_pulse_shim_uses_packaged_module(name: str) -> None:
+    packaged = importlib.import_module(f"conduit_push.conduit.pulse.{name}")
+    legacy = importlib.import_module(f"conduit_push.{name}")
+
+    assert legacy is packaged
