@@ -43,6 +43,7 @@ def _load(name, path):
 
 _load("conduit_push.room_identity", ROOT / "room_identity.py")
 setup = _load("conduit_push.room_setup", ROOT / "room_setup.py")
+setup_plan = sys.modules["conduit_push.conduit.rooms.setup_plan"]
 
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_room_setup", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(_api_spec)
@@ -192,7 +193,7 @@ def hermes(tmp_path, monkeypatch):
     (root / "profiles" / "laifu").mkdir(parents=True)
     fake = FakeHermes(root)
     fake.ports = Ports()
-    monkeypatch.setattr(setup, "_answers", fake.ports.answers)
+    monkeypatch.setattr(setup_plan, "_answers", fake.ports.answers)
     monkeypatch.setattr(setup, "_policy_failures", set())
     monkeypatch.delenv("HERMES_YOLO_MODE", raising=False)
     return fake
@@ -368,7 +369,7 @@ def test_the_port_of_an_api_server_that_ran_stays(hermes):
 
 
 def test_no_free_port_is_refused_before_anything_is_written(hermes, monkeypatch):
-    monkeypatch.setattr(setup, "_answers", lambda host, port: True)
+    monkeypatch.setattr(setup_plan, "_answers", lambda host, port: True)
     with pytest.raises(setup.SetupError) as refused:
         _apply(hermes)
     assert refused.value.code == "no_port" and refused.value.status == 409
