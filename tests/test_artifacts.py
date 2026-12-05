@@ -995,8 +995,9 @@ def test_the_summary_header_is_one_pattern_everywhere():
     # Pulse, the work coordination and the files list tell a context
     # engine's summary by the same header, LCM-X's own
     # (engine.py _LCM_SUMMARY_PART_HEADER_RE).
-    assert f'LCM_SUMMARY_HEADER = re.compile(r"{index.LCM_SUMMARY_HEADER.pattern}")' in (
-        ROOT / "work_coord.py").read_text(encoding="utf-8")
+    from test_turn_end_pushes import plugin
+
+    assert plugin.work_tool.work_coord.LCM_SUMMARY_HEADER.pattern == index.LCM_SUMMARY_HEADER.pattern
     for header in ("[Recent Summary (d0, node 342)]\n", "[Session Arc Summary (d1, node 22)]\n",
                    "[Durable Summary (d2, node 7)]\n", "[Depth-4 Summary (d4, node 9001)]\n"):
         assert index.LCM_SUMMARY_HEADER.match(header)
@@ -1071,7 +1072,7 @@ def test_an_ssh_machine_that_doesnt_answer_falls_back_to_the_names_slash(tmp_pat
 
 def test_the_ssh_folder_check_ends_well_inside_the_resolve_requests_limit(tmp_path, monkeypatch):
     # notifier#1145 review: a hung machine falls back to the name's slash rather than the request's 504.
-    import workspace_files
+    from conduit.work import workspace_files
     client = _resolve_client(tmp_path, monkeypatch, [("s1", "assistant", "Made `/srv/app/skills/x/`.")])
     asked = []
 

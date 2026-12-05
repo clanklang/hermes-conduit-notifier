@@ -18,7 +18,6 @@ lets a workstream's tools do.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -30,6 +29,47 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import stamps, work_store
+from .conduit.work.coord_turns import (
+    _HERMES_ROWS,
+    LCM_SUMMARY_HEADER,
+    _ASK_WAKES,
+    _ASK_WAKES_KEPT,
+    mode,
+    ask_wake_sent,
+    ask_wake_unsent,
+    _carries_ask,
+    _turn_prompts,
+    hermes_own,
+    user_wrote,
+    self_started,
+)
+from .conduit.work.coord_text import (
+    PROPOSAL_CHARS,
+    PROPOSALS_SHOWN,
+    PROPOSAL_CLOSED_AGE_S,
+    ASK_FIRST_START,
+    ASK_FIRST_STOP,
+    LEFT_ALONE,
+    TOO_MANY,
+    ADDED_NOT_REDIRECTED,
+    RULES,
+    WAKE_TAIL,
+    WORKER_BRIEF,
+    _short,
+    SCHEMA,
+    _listed,
+)
+from .conduit.work.coord_ledger import (
+    REPORT_ITEMS,
+    OWN_SENDS_PER_HOUR,
+    DELIVERY_WATCH_S,
+    reports,
+    report,
+    read_user_words,
+    sent,
+    check_deliveries,
+    too_many_own_sends,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,96 +81,9 @@ EVENT_CHARS = 220
 BOARD_CHARS = 3200
 BOARD_EVENTS_PER_WORK = 6  # room for the newest of each kind
 BOARD_AGE_S = 24 * 3600.0
-PROPOSAL_CHARS = 300
-PROPOSALS_SHOWN = 12  # open ones first; work_propose is told they stay
-PROPOSAL_CLOSED_AGE_S = 24 * 3600.0
 SAME_QUESTION_SHARE = 0.7  # of the two questions' words, for one about no workstream
-REPORT_ITEMS = 4
-# Messages to one workstream in an hour from turns the Bot Chat started
-# itself: past it, two models answering each other are stopped and the user
-# is told.
-OWN_SENDS_PER_HOUR = 8
-# How long a send is looked for in the workstream's saved messages.
-DELIVERY_WATCH_S = 6 * 3600.0
-# The outbox rows whose words are the plugin's or the Bot Chat's, never the
-# user's: a workstream's brief, what the Bot Chat or another bot sent, and
-# the plugin's own continue and screen messages.
-_OURS = ("start", "send", "answer", "continue", "screen")
-_APP_TAPPED = "The user tapped "
-_WORDS_AT = "words_at:"
-_STEER_OPEN = re.compile(r"\[OUT-OF-BAND USER MESSAGE[^\]\n]*\]")
-_STEER_CLOSE = "[/OUT-OF-BAND USER MESSAGE]"
-# User rows Hermes writes itself, nobody's message: its summary of the chat
-# so far, the request for a final answer when a turn runs out of
-# iterations, its continue and recovery nudges ("[System: Your previous ..."), and its
-# notes that a background process or subagent finished. A workstream that
-# ran out of iterations once passed for the user writing in its chat, so its
-# Bot Chat answered [SILENT] to the result (2026-11-15, Furina's W21).
-_HERMES_ROWS = ("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:",
-                "You've reached the maximum number of tool-calling iterations",
-                "Continue from the compressed conversation context above.",
-                "[System: Your previous ", "[System: The previous response ", "[System: Continue now.",
-                "[IMPORTANT: Background process ", "[ASYNC COMPLETE", "[ASYNC DELEGATION", "[ASYNC BATCH",
-                "A background subagent you dispatched earlier has finished.",
-                "A background fan-out of ")
-# The summary a context engine plugin writes in place of Hermes' own: LCM-X
-# (hermes-lcm-x, engine.py _summary_part_text) stores its frontier as a user
-# row of parts headed "[Session Arc Summary (d1, node 22)]", and a
-# compaction carries it forward as a fresh row. Its header as LCM-X matches
-# it (_LCM_SUMMARY_PART_HEADER_RE); artifacts_index holds the same one
-# (tests/test_artifacts.py) and pulse_hermes its shape in SQL.
-LCM_SUMMARY_HEADER = re.compile(r"\[(?:Recent|Session Arc|Durable|Depth-\d+) Summary \(d\d+, node \d+\)\]\n")
-_WAKE_STARTS = "Work update from "
-# The work updates that carried another bot's ask (their outbox rows):
-# answering it, with a workstream when it takes one, is what that turn is
-# for. Kept by the plugin as it sends one, never read from the update's
-# words, which hold what workers reported.
-_ASK_WAKES = "ask_wakes"
-_ASK_WAKES_KEPT = 20
-_ASK_WAKE_AGE_S = 6 * 3600.0
 
-ASK_FIRST_START = ("The user asked to be asked first (Edit Bot > Work > Coordination: Ask), and they didn't start "
-                   "this turn, so nothing was started. Tell them what you'd start and why, record it with "
-                   "work_propose, and start it once they say yes.")
-ASK_FIRST_STOP = ("The user asked to be asked first (Edit Bot > Work > Coordination: Ask), and they didn't start "
-                  "this turn, so {ref} wasn't stopped. Tell them why you'd stop it, record it with work_propose, "
-                  "and stop it once they say yes.")
-LEFT_ALONE = ("The user kept you out of {ref}, and they didn't start this turn, so nothing was done to it. "
-              "Tell them what you noticed and what you'd do; they decide.")
-TOO_MANY = ("You've sent {ref} {count} messages in the last hour from turns the user didn't start, the most this "
-            "allows, so this one wasn't sent. Tell the user what's going back and forth and let them decide.")
-ADDED_NOT_REDIRECTED = (" It went in without interrupting anything: under Coordination: Ask, redirecting running "
-                        "work in a turn the user didn't start waits for their yes (work_propose).")
 
-RULES = {
-    "ask": ("You also keep this bot's workstreams working together. On every turn, read the board below: when "
-            "what one workstream found or changed breaks what another relies on, is doing or already made (a "
-            "finished result, or one waiting for the user's review, that would now be wrong), act on it before "
-            "the user has to tell you. When you bring the user a decision, say which other work it changes and "
-            "what you'd do about each. Pass on information and ask a workstream to check something freely "
-            "(work_send, with how set to add while it's working). Before you change a workstream's direction, start, "
-            "stop or interrupt one in a turn the user didn't start, ask them: say what you found, with the "
-            "evidence, and what you recommend, and record it with work_propose; when they answer, record that "
-            "with work_propose too and act on a yes. When the user decides something in their own message, carry it "
-            "to every workstream it changes in that turn, finished ones included. Check a finding that could be wrong (a 401 isn't a removed "
-            "API) before you recommend anything. What the user told a workstream themselves (“the user said”) "
-            "wins over a finding: when the two conflict, explain and ask. While a question you asked them is "
-            "open, don't act on it yourself: wait for their answer. Work the user kept you out of is "
-            "theirs: tell them what you noticed, and send it nothing on your own. Don't ask again what they "
-            "declined unless something new came up."),
-    "auto": ("You also keep this bot's workstreams working together, on your own. On every turn, read the board "
-             "below: when what one workstream found or changed breaks what another relies on, is doing or already "
-             "made (a finished result, or one waiting for the user's review, that would now be wrong), act on it "
-             "before the user has to tell you. When the user decides something, carry it to every workstream it "
-             "changes, finished ones included. Within the goals the user gave, you may send to, redirect, "
-             "interrupt, stop, start and resume workstreams without asking, and you tell the user in a line "
-             "when you did. Check a finding that could be wrong (a 401 isn't a removed API) before you redirect "
-             "anything. What the user told a workstream themselves (“the user said”) wins over a finding: "
-             "when the two conflict, explain and ask, and record what you asked with work_propose. While a "
-             "question you asked them is open, don't act on it yourself: wait for their answer. Work the "
-             "user kept you out of is theirs: tell them what you noticed, and send it nothing on your own. If what "
-             "you sent turns out wrong, correct it with another message."),
-}
 # The user's yes, tapped on a question's card in Conduit: a work update
 # that is theirs, so what it approves isn't held as a turn they didn't start.
 ANSWER_HEAD = ("Work update from Conduit: the user answered what you asked them, with a tap on the question's card "
@@ -144,24 +97,6 @@ ANSWER_SAID = "- {id}{about}: the user answered «{choice}» just now. You asked
 ANSWER_DECLINED = "- {id}{about}, declined by the user just now: «{text}»"
 # What the user added with an answer given by voice or in another chat.
 ANSWER_WORDS = ". They added: «{note}»."
-# After a work update's lines, in place of "tell the user what came back".
-WAKE_TAIL = ("First see whether what came back matters to your other work (the board in your note, and any "
-             "other work a report itself says it affects), finished work and work waiting for the user's review "
-             "included: act on it as your coordination setting says, and when you ask the user about a result, "
-             "name the other work it touches in the same message. Then the user: tell them in a line or two when a result is "
-             "ready for them, with its link, when you changed a workstream's course or started or stopped "
-             "one, or when you need them. The full report is in the workstream's chat, and work_read has it if "
-             "they ask. When there's nothing they need to hear (they already know it, or it's only routine "
-             "progress), answer with exactly [SILENT] and nothing else: they see nothing. ")
-WORKER_BRIEF = ("\n\n{bot} keeps this bot's workstreams in step, and reads these as you write them. With "
-                "work_progress, say in a line each: found, something you learned that other work may depend on "
-                "(\"the v1 API now returns 410\", \"merge() loses the newer edit: 1 of 4 sync tests fails\"); "
-                "assumes, something you're building on that someone else could change, or that what you write "
-                "promises (\"the export stays CSV\", \"offline sync ships in 1.4\"); changed, something shared you changed (an API, a "
-                "schema, a file or branch others use). Only what's worth another workstream's attention, with "
-                "what you saw that shows it. Report each with work_progress when you learn it, not only in your "
-                "final report: the board shows only these lines, and the helper that reads your work hears them while "
-                "you're still at it.")
 
 
 # What a work update adds when the turn that ended reported lines for other
@@ -217,266 +152,13 @@ def turn_for_others(store: work_store.Store, work: work_store.Work, began: Optio
     return TURN_FOR_OTHERS.format(lines=lines, others=named)
 
 
-def mode(store: work_store.Store) -> str:
-    try:
-        return store.coordination()
-    except sqlite3.Error:
-        return "off"
-
-
-def ask_wake_sent(store: work_store.Store, item: str) -> list[str]:
-    """Notes that this work update (its outbox row) carried another bot's
-    ask, or the user's yes tapped on a question's card: either makes its
-    turn someone's to have acted on, not one the Bot Chat started itself."""
-    try:
-        kept = json.loads(store.get_meta(_ASK_WAKES) or "[]")
-    except ValueError:
-        kept = []
-    before = [name for name in kept if isinstance(name, str)] if isinstance(kept, list) else []
-    marks = before + [item]
-    store.set_meta(_ASK_WAKES, json.dumps(marks[-_ASK_WAKES_KEPT:]))
-    return marks[:-_ASK_WAKES_KEPT]  # what this pushed out
-
-
-def ask_wake_unsent(store: work_store.Store, item: str, before: list[str]) -> None:
-    """Takes back ask_wake_sent for an update that never went out: ``before``
-    (the marks ask_wake_sent pushed out, which it returned) comes back, so a
-    full list loses none of the real updates that one pushed out, and no
-    other update's mark comes back with it."""
-    try:
-        kept = json.loads(store.get_meta(_ASK_WAKES) or "[]")
-    except ValueError:
-        kept = []
-    now = [name for name in kept if isinstance(name, str) and name != item] if isinstance(kept, list) else []
-    restored = [name for name in before if name not in now] + now
-    store.set_meta(_ASK_WAKES, json.dumps(restored[-_ASK_WAKES_KEPT:]))
-
-
-def _carries_ask(store: Optional[work_store.Store], content: str) -> bool:
-    """Whether this saved message holds a work update the plugin sent with
-    another bot's ask or the user's tapped yes in it, whole."""
-    if store is None:
-        return False
-    try:
-        kept = set(json.loads(store.get_meta(_ASK_WAKES) or "[]"))
-        rows = store.outbox_rows("", "wake") if kept else []
-    except (ValueError, TypeError, sqlite3.Error):
-        return False
-    since = time.time() - _ASK_WAKE_AGE_S
-    return any(row["id"] in kept and row["created_at"] >= since and row["text"] and row["text"] in content
-               for row in rows)
-
-
-def _turn_prompts(home: Path, session_id: Any) -> Optional[list[tuple[str, Any]]]:
-    """The prompts of the turn under way in this chat, each with its
-    display kind: the user rows since the last reply that ended a turn (an
-    assistant row with no tool calls). Hermes stores a turn's prompt before
-    any tool runs, and keeps a prompt queued at a busy chat in the running
-    turn's rows, so there can be more than one. None when it can't be read."""
-    path = Path(home) / "state.db"
-    if not session_id or not path.exists():
-        return None
-    try:
-        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    except sqlite3.Error:
-        return None
-    try:
-        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
-        active = " AND active = 1" if "active" in columns else ""
-        kind = "display_kind" if "display_kind" in columns else "NULL"
-        where, args = f"session_id = ? AND role = 'user'{active}", [str(session_id)]
-        limit = 1  # no telling where the turn began: its newest prompt
-        if "tool_calls" in columns:
-            # However many tool calls the turn has made since.
-            ended = db.execute("SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'assistant'"
-                               f"{active} AND (tool_calls IS NULL OR tool_calls IN ('', '[]', 'null'))",
-                               (str(session_id),)).fetchone()
-            where, limit = where + " AND id > ?", 500
-            args.append(ended[0] if ended and ended[0] is not None else 0)
-        rows = db.execute(f"SELECT content, {kind} FROM messages WHERE {where} ORDER BY id DESC LIMIT {limit}",
-                          args).fetchall()
-    except sqlite3.Error:
-        return None
-    finally:
-        db.close()
-    # What Hermes writes itself is nobody's message.
-    return [(content, shown) for content, shown in ((text if isinstance(text, str) else "", kind) for text, kind in rows)
-            if shown == "steer" or not hermes_own(content)]
-
-
-def hermes_own(content: str) -> bool:
-    """Whether a saved user row is one Hermes wrote itself (_HERMES_ROWS),
-    or its context engine's summary (LCM_SUMMARY_HEADER). Hermes saves
-    those with no display kind, so a steer is never one."""
-    head = content.lstrip()
-    return head.startswith(_HERMES_ROWS) or LCM_SUMMARY_HEADER.match(head) is not None
-
-
-def _users_own(prompt: tuple[str, Any]) -> bool:
-    content, shown = prompt
-    return shown == "steer" or (shown is None and not content.startswith(_WAKE_STARTS))
-
-
-def user_wrote(home: Path, session_id: Any) -> bool:
-    """Whether the user wrote a message of the Bot Chat's turn under way.
-    Unreadable: yes, so their own answer is never refused."""
-    prompts = _turn_prompts(home, session_id)
-    return prompts is None or not prompts or any(_users_own(prompt) for prompt in prompts)
-
-
-def self_started(home: Path, session_id: Any, store: Optional[work_store.Store] = None) -> bool:
-    """Whether the Bot Chat's turn under way was started by the plugin (a
-    work update: hidden, or stored without its mark), not by the user. A
-    message of the user's own in the turn, typed first or sent into it,
-    makes it theirs, and an update that carries another bot's ask is that
-    bot's to have answered (``store`` knows which the plugin sent).
-    Unreadable: the user's, so their own instruction is never refused."""
-    prompts = _turn_prompts(home, session_id)
-    if not prompts or any(_users_own(prompt) for prompt in prompts):
-        return False
-    return not any(_carries_ask(store, content) for content, _ in prompts)
-
-
-def _short(value: Any, limit: int) -> str:
-    text = " ".join(value.split()) if isinstance(value, str) else ""
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
 # What the worker reports
-
-def reports(args: dict) -> bool:
-    """Whether the call gave anything to report: a line with words in it."""
-    for kind in ("found", "assumes", "changed"):
-        raw = args.get(kind)
-        if any(isinstance(item, str) and item.strip() for item in (raw if isinstance(raw, list) else [raw])[:REPORT_ITEMS]):
-            return True
-    return False
-
-
-def report(store: work_store.Store, work: work_store.Work, args: dict, session_id: Any) -> tuple[int, str]:
-    """Keeps a worker's found, assumes and changed lines (work_progress).
-    Each is a line or a list of lines; a line it already reported isn't
-    kept twice. How many were new, and what to say back when something was
-    wrong with them."""
-    kept = 0
-    given: list[tuple[str, list]] = []
-    for kind in ("found", "assumes", "changed"):  # all read before any is kept
-        raw = args.get(kind)
-        if raw is None or raw == "":
-            continue
-        items = raw if isinstance(raw, list) else [raw]
-        if not all(isinstance(item, str) for item in items):
-            return 0, f"{kind} takes a line of text, or a list of lines. Nothing was kept, and the checklist is as it was."
-        given.append((kind, items))
-    for kind, items in given:
-        for item in items[:REPORT_ITEMS]:
-            text = _short(item, work_store.EVENT_CHARS)
-            if not text:
-                continue
-            key = f"{kind}:{work.ref}:{hashlib.sha1(text.lower().encode()).hexdigest()[:16]}"
-            if store.event_add(work.ref, kind, "worker", text, source=f"session:{session_id}", key=key):
-                kept += 1
-    return kept, ""
 
 
 # What the user wrote in a workstream's own chat
 
-def read_user_words(home: Path, store: work_store.Store, work: work_store.Work) -> int:
-    """Reads the user's own words from a workstream's saved messages into
-    the ledger: its user rows since the last read, less everything the
-    plugin put there (the outbox has each of those texts). Hermes joins a
-    steer or a queued message to another sent at the same moment, so the
-    plugin's words are taken out of a row rather than rows skipped. Rows
-    with a display kind other than a steer aren't the user's, nor is an
-    inactive copy of a queued message."""
-    if not work.session_id or work.kind != "workstream":
-        return 0
-    path = Path(home) / "state.db"
-    if not path.exists():
-        return 0
-    try:
-        cursor = int(store.get_meta(_WORDS_AT + work.ref) or 0)
-    except ValueError:
-        cursor = 0
-    try:
-        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    except sqlite3.Error:
-        return 0
-    try:
-        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
-        active = " AND active = 1" if "active" in columns else ""
-        kind = "display_kind" if "display_kind" in columns else "NULL"
-        stamp = "timestamp" if "timestamp" in columns else "0"
-        rows = db.execute(f"SELECT id, content, {kind}, {stamp} FROM messages WHERE session_id = ? AND "
-                          f"role = 'user'{active} AND id > ? ORDER BY id LIMIT 200",
-                          (work.session_id, cursor)).fetchall()
-    except sqlite3.Error:
-        return 0
-    finally:
-        db.close()
-    if not rows:
-        return 0
-    ours = [row["text"] for sent_kind in _OURS for row in store.outbox_rows(work.ref, sent_kind) if row["text"]]
-    ours += [row["text"] for row in store.outbox_rows(work.ref, "user_send")
-             if row["text"].startswith(_APP_TAPPED)]
-    ours.sort(key=len, reverse=True)  # a brief sent again with words after it, before those words alone
-    kept = 0
-    for row_id, content, display_kind, stamp in rows:
-        if not isinstance(content, str) or display_kind not in (None, "steer"):
-            continue
-        if display_kind != "steer" and hermes_own(content):
-            continue  # a steer is the user's, whatever it starts with
-        text = content
-        if display_kind == "steer":
-            text = _STEER_OPEN.sub("", text).replace(_STEER_CLOSE, "")
-        for own in ours:
-            text = text.replace(own, "\n")
-        words = " ".join(text.split())
-        if not words:
-            continue
-        at = float(stamp) if isinstance(stamp, (int, float)) and stamp else time.time()
-        # By its words and when it was written: a compaction that copies the
-        # row under a new id doesn't bring it up again.
-        key = f"user:{work.ref}:{int(at)}:{hashlib.sha1(words.encode()).hexdigest()[:16]}"
-        if store.event_add(work.ref, "user", "user", _short(words, work_store.EVENT_CHARS),
-                           source=f"message:{row_id}", key=key, at=at):
-            kept += 1
-    store.set_meta(_WORDS_AT + work.ref, str(rows[-1][0]))
-    return kept
-
 
 # What the Bot Chat sent, and whether it arrived
-
-def sent(store: work_store.Store, work: work_store.Work, text: str, item: str, outcome: str, own: bool) -> None:
-    said = {"started": "it started a turn with it", "redirected": "it interrupted its turn for it",
-            "steered": "added to the turn it was working on", "queued": "queued behind its turn",
-            "answered": "taken as the answer to its question"}.get(outcome, outcome)
-    try:
-        store.event_add(work.ref, "sent", "coordinator", _short(text, work_store.EVENT_CHARS),
-                        source=f"outbox:{item}" + (":own" if own else ""), key=f"sent:{item}" if item else "",
-                        detail=said)
-    except sqlite3.Error:
-        logger.debug("conduit_push: couldn't keep a send in the ledger", exc_info=True)
-
-
-def check_deliveries(home: Path, store: work_store.Store, work: work_store.Work,
-                     in_transcript: Callable[[Path, str, str], bool]) -> None:
-    """Marks the sends Hermes took that now show in the workstream's saved
-    messages. Hermes saves a steer after the tool batch it landed behind and
-    a queued message when its turn starts, so this is asked again later."""
-    if not work.session_id:
-        return
-    for row in store.outbox_undelivered(work.ref, time.time() - DELIVERY_WATCH_S):
-        sessions = {row["target"], work.session_id} - {""}
-        if any(in_transcript(home, session, row["text"]) for session in sessions):
-            store.outbox_delivered(row["id"])
-
-
-def too_many_own_sends(store: work_store.Store, ref: str) -> int:
-    """How many messages turns the Bot Chat started itself sent this
-    workstream in the last hour, when that's the limit; else 0."""
-    count = store.own_sends_since(ref, time.time() - 3600.0)
-    return count if count >= OWN_SENDS_PER_HOUR else 0
 
 
 # The board
@@ -685,59 +367,7 @@ def proposals_lines(store: work_store.Store, ago: Callable[[float], str]) -> lis
 
 # work_propose
 
-SCHEMA = {
-    "name": "work_propose",
-    "description": ("Ask the user something whose answer can wait, and keep what they answered. Use clarify "
-                    "when you can't go on without the answer right now; use this when the work can go on, or "
-                    "the answer can come later: the question stays on the user's Needs you list until they "
-                    "answer or dismiss it or you withdraw it, past this turn and restarts, and their answer comes "
-                    "back to this chat as a new message. Call it with text (the question, with what you found and what "
-                    "you recommend) and, for options, choices (two to four) with the one you recommend; you get "
-                    "an id (P1), and ask them in your reply. going_ahead says you carry on with your "
-                    "recommendation until they answer; only when the coordination setting is Auto, and never "
-                    "for a step that can't be undone (sending outside, deleting, paying, merging, changing "
-                    "production): for those, wait for their answer. In the Bot Chat, a question about "
-                    "workstreams names them (refs), and one decision covering several is one question. While a "
-                    "question about a workstream is open, a new one about it is refused: wait for their answer, "
-                    "or call with replaces to reword the open one when new evidence came. After they decline "
-                    "one, a question about the same work within a day needs new: what came up since. When they "
-                    "answer in a message or on a call, call it with the id and their answer (approved or declined, "
-                    "the choice they picked, or their words for one with neither), then act on it; an answer to "
-                    "a question another of your chats asked goes to that chat. An answer tapped in Conduit is "
-                    "already recorded and "
-                    "comes to you as a message. When the question no longer matters (it resolved itself, or "
-                    "something replaced it), call with withdraw and its id. Open ones stay on your board until "
-                    "they're answered, answered ones for a day."),
-    "parameters": {"type": "object", "properties": {
-        "text": {"type": "string", "description": "The question or what you propose, with the evidence, in a line "
-                                                  "or two."},
-        "choices": {"type": "array", "items": {"type": "string"},
-                    "description": "Two to four short options, when it isn't a yes or no."},
-        "recommended": {"type": "string", "description": "The choice you recommend, one of choices."},
-        "going_ahead": {"type": "boolean",
-                        "description": "You carry on with your recommendation until they answer (Auto only, "
-                                       "never for a step that can't be undone)."},
-        "ref": {"type": "string", "description": "The workstream it's about (W1), if one."},
-        "refs": {"type": "array", "items": {"type": "string"},
-                 "description": "Every workstream one decision covers (W1, W3), when it's more than one."},
-        "replaces": {"type": "string", "description": "An open question (P1) this rewords, with new evidence; "
-                     "it keeps its choices, recommended one and going ahead unless you give them."},
-        "new": {"type": "string", "description": "What came up since the user declined a question about this "
-                                                 "work, when you ask about it again."},
-        "id": {"type": "string", "description": "The question the user answered (P1)."},
-        "answer": {"type": "string", "description": "approved or declined, the choice they picked, or their words."},
-        "note": {"type": "string", "description": "What the user said, in their words, if it adds anything."},
-        "withdraw": {"type": "string", "description": "An open question (P1) that no longer needs an answer."}},
-        "required": []},
-}
 _PROPOSAL = re.compile(r"P[1-9][0-9]{0,5}")
-
-
-def _listed(refs: list[str]) -> str:
-    """W1, W2 and W3."""
-    if len(refs) < 2:
-        return "".join(refs)
-    return f"{', '.join(refs[:-1])} and {refs[-1]}"
 
 
 # A question's words in any language; where words aren't spaced (Chinese,
