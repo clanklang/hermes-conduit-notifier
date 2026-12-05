@@ -3491,7 +3491,7 @@ def test_pulse_reply_schemas_take_the_replies_the_parsers_take():
 def _pulse_schemas():
     followup = sys.modules["conduit_push.pulse_followup"]
     ahead = sys.modules["conduit_push.pulse_ahead"]
-    watch = sys.modules["conduit_push.work_watch"]
+    watch = importlib.import_module("conduit_push.conduit.work.work_watch")
     return {f"{module.__name__}.{name}": value for module in (memory, candidates, ahead, followup, watch)
             for name, value in vars(module).items() if name.endswith("SCHEMA") and isinstance(value, dict)}
 

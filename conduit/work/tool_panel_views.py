@@ -88,8 +88,6 @@ def app_list(
         ]
         return out
 
-    # Every open row: active work and work cut off first, then the rest
-    # by when it last changed.
     rows = sorted(
         open_rows,
         key=lambda work: (not work.active and work.status != "interrupted", -work.updated_at),
@@ -148,7 +146,6 @@ def _app_row(
         "resolved_by": work.resolved_by if work.closed_at else "",
         "pinned": bool(work.pinned_at),
         "left_alone": bool(work.left_alone_at),
-        # The model the bot named for it at its start (issue 2788); None: the Workstream Model's.
         "model": _app_model(work),
         "result": _cut(work.last_result, runtime.APP_RESULT_CHARS)
         if work.status in runtime._REPORTED
@@ -182,9 +179,7 @@ def _app_row(
         else 0
     )
     tree = _worktree_of(store, work.ref)
-    # Its own branch, for the user to merge (M4); "" when it has none.
     row["branch"] = str(tree.get("branch") or "") if tree else ""
-    # A call's job (M5): "phone" or "watch", else "".
     row["from_call"] = _from_call(work)
     # A coordinator's workstream a call started: the phone stops its job with it.
     row["call"] = runtime._call_of(work) if not row["from_call"] else ""
@@ -194,7 +189,6 @@ def _app_row(
         work, screen or {}, work_broker.profile_of(store.home)
     )
     row["screen_ask"] = _row_screen_ask(work)
-    # The group room it reports to, when it was started (or last sent to) from one: its card names it.
     row["room"] = str((work.reply_to or {}).get("room") or "") if runtime._in_room(work) else ""
     row["approval"] = None
     if (

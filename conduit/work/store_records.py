@@ -64,15 +64,11 @@ class Work:
     updated_at: float = 0.0
     seen_at: float = 0.0
     closed_at: float = 0.0
-    # The worker's own checklist (work_progress): {"steps": [{"step", "state"}],
-    # "ready": bool}.
     progress: dict = field(default_factory=dict)
     # When the workstream's latest turn started: a restart reads the steps
     # since then as the turn it stopped.
     turn_at: float = 0.0
     pinned_at: float = 0.0
-    # Who resolved it (closed it): "user" from the Work panel, "bot" with
-    # work_close; empty while it's open.
     resolved_by: str = ""
     reopened_at: float = 0.0
     # The user kept the Bot Chat out of it, "Keep {bot} out of this" (0: not): the Bot Chat sends it nothing

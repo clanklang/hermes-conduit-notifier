@@ -205,7 +205,6 @@ def _send_wake(runtime: ModuleType, home: Path, coordinator: str) -> None:
     # taken gives the count back.
     quiet = None if asks or tells or answers else runtime._note_wait_wake(coordinator, tokens, text)
     if answers:
-        # The user's tapped yes leads, then whatever else came in with it.
         said = work_coord.ANSWER_HEAD.format(
             lines="\n".join(line for line in lines if line in answers)
         )
@@ -225,7 +224,6 @@ def _send_wake(runtime: ModuleType, home: Path, coordinator: str) -> None:
         outcome = "queued" if status in ("queued", "streaming", "started") else status or "accepted"
         store.outbox_done(item, outcome)
         for line_item in items:
-            # As the wake went: a line it never delivered isn't marked delivered.
             store.outbox_done(
                 line_item, outcome if outcome in ("queued", "accepted") else "refused"
             )
