@@ -20,7 +20,7 @@ import pytest
 from test_turn_end_pushes import ROOT, _load, plugin
 
 store_mod = _load("conduit_push.work_store", ROOT / "work_store.py")
-broker_mod = _load("conduit_push.work_broker", ROOT / "work_broker.py")
+broker_mod = importlib.import_module("conduit_push.work_broker")
 work = _load("conduit_push.work_tool", ROOT / "work_tool.py")
 titles = sys.modules["conduit_push.session_titles"]
 real_home = work._home
