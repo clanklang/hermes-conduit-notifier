@@ -46,7 +46,7 @@ def _load_plugin_api():
 api = _load_plugin_api()
 push_proxy = importlib.import_module("conduit_push.push_proxy")
 client = _private_copy("conduit_push.conduit.notifications._client_push_proxy_under_test", ROOT / "conduit" / "notifications" / "client.py")
-room_mailbox = _private_copy("conduit_push._room_mailbox_push_proxy_under_test", ROOT / "room_mailbox.py")
+room_mailbox = _private_copy("conduit_push.conduit.rooms._room_mailbox_push_proxy_under_test", ROOT / "conduit" / "rooms" / "room_mailbox.py")
 maps_host = _private_copy("conduit_push._maps_host_push_proxy_under_test", ROOT / "maps_host.py")
 cli = _private_copy("conduit_push._cli_push_proxy_under_test", ROOT / "cli.py")
 
