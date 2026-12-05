@@ -30,9 +30,9 @@ def _load(name, path):
     return module
 
 
-wg = _load("conduit_workspace_git_test", ROOT / "workspace_git.py")
 wf = _load("conduit_workspace_files_git_test", ROOT / "workspace_files.py")
 api = _load("conduit_plugin_api_git", ROOT / "dashboard" / "plugin_api.py")
+wg = api.core._plugin_package_module("workspace_git")
 
 
 @pytest.fixture(autouse=True)
