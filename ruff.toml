@@ -1,5 +1,7 @@
 target-version = "py311"
 line-length = 100
+# Formatted and linted in the next change, to keep the move reviewable.
+extend-exclude = ["conduit/calls/calls_store.py"]
 include = [
     "__init__.py",
     "conduit/__init__.py",
