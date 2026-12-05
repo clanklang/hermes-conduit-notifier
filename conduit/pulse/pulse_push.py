@@ -35,7 +35,7 @@ import re
 from datetime import datetime, tzinfo
 from typing import Any, Optional, Sequence
 
-from ... import pulse_candidates as candidates  # ty: ignore[import-not-found]
+from . import pulse_candidates as candidates
 from . import pulse_dates as dates
 from . import pulse_hours as hours
 from . import pulse_prefs as prefs

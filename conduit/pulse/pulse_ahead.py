@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from . import pulse_brief as brief
-from ... import pulse_candidates as candidates  # ty: ignore[import-not-found]
+from . import pulse_candidates as candidates
 from . import pulse_dates
 from ... import pulse_followup as followup  # ty: ignore[import-not-found]
 from . import pulse_learning as learning
@@ -53,7 +53,7 @@ from . import pulse_picks
 from . import pulse_places as places
 from . import pulse_push as push
 from . import pulse_quiet as quiet
-from ... import pulse_report as report  # ty: ignore[import-not-found]
+from . import pulse_report as report
 from . import pulse_spots as spots
 from ... import pulse_store as store  # ty: ignore[import-not-found]
 
