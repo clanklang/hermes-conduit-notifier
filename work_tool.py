@@ -71,6 +71,9 @@ from . import (degraded, directory_tool, room_rules, room_work, screen_lock, sta
                work_coord, work_models, work_store, work_trees, work_watch)
 
 from .conduit.work import related_work, work_approvals, work_links
+from .conduit.work import tool_reviews
+from .conduit.work import tool_lifetime
+from .conduit.work import tool_dispatch
 from .conduit.work import tool_linked
 from .conduit.work import tool_room_watch
 from .conduit.work import tool_room_answers
@@ -606,242 +609,6 @@ def _store(home: Optional[Path] = None) -> Optional[work_store.Store]:
 # The tools
 
 
-def handle(name: str, args: Any, *, session_id: Any = None) -> str:
-    try:
-        return json.dumps(_handle(name, _arguments(args), session_id), ensure_ascii=False)
-    except Exception as error:  # noqa: BLE001 — a tool must never raise
-        logger.warning("conduit_push: %s failed", name, exc_info=True)
-        return json.dumps({"ok": False, "error": "failed",
-                           "note": f"That didn't work ({type(error).__name__}). Nothing else was changed."})
-
-
-def _arguments(args: Any) -> dict:
-    """A tool's arguments as an object: a JSON string is read, and a
-    guessed {"name": ..., "arguments": {...}} wrapper is opened."""
-    if isinstance(args, str):
-        try:
-            args = json.loads(args)
-        except ValueError:
-            return {}
-    if not isinstance(args, dict):
-        return {}
-    inner = args.get("arguments")
-    if isinstance(inner, str):
-        try:
-            inner = json.loads(inner)
-        except ValueError:
-            inner = None
-    if isinstance(inner, dict) and set(args) <= {"name", "arguments"}:
-        return inner
-    return args
-
-
-def _handle(name: str, args: dict, session_id: Any) -> dict:
-    home = _home()
-    if home is None:
-        return {"ok": False, "error": "unavailable", "note": work_broker.UNAVAILABLE_NO_API}
-    if name == "work_progress":
-        # Only writes a row that exists: it keeps working if the bot's
-        # workstreams were turned off while this one runs.
-        return _progress(home, args, session_id)
-    if policy(home) == "off":
-        return {"ok": False, "error": "off", "note": OFF}
-    reason = work_broker.unavailable_reason()
-    if reason:
-        return {"ok": False, "error": "unavailable", "note": reason}
-    room = None
-    if not is_bot_chat(session_id, home):
-        inside = _workstream(session_id, home)[1]
-        if inside is not None and name in WORKER_READS:
-            return _worker_read(home, inside, name, args)
-        if inside is not None:
-            return {"ok": False, "error": "not_bot_chat", "note": IN_WORKSTREAM}
-        try:
-            room = room_work.room_of(session_id, home, work_broker.profile_of(home))
-        except room_work.ElsewhereOwn:
-            return {"ok": False, "error": "room_elsewhere", "note": room_work.ELSEWHERE_OWN}
-        except room_work.OthersHere:
-            return {"ok": False, "error": "room_with_others", "note": room_work.WITH_OTHERS}
-        except room_work.NoReportsHere:
-            return {"ok": False, "error": "legacy_group", "note": room_work.LEGACY_GROUP}
-        except room_work.NotAMember:
-            return {"ok": False, "error": "not_a_member", "note": room_work.NOT_A_MEMBER}
-        except room_work.Unreadable:
-            return {"ok": False, "error": "unavailable", "note": room_work.UNREADABLE}
-        chat = str(session_id or "").strip()
-        if room is None and name == "work_propose" and chat and not _is_child(chat) and not _from_a_peer(chat):
-            # Any chat of the bot's may ask a question that waits on the user
-            # (Eric, 2026-11-21): its answer comes back to that chat.
-            return (_answer_for_another_chat(home, args, session_id, chat)
-                    or work_coord.propose(home, work_store.Store(home), args, session_id, chat=chat))
-        if room is None:
-            return {"ok": False, "error": "not_bot_chat", "note": NOT_BOT_CHAT}
-        if name not in room_work.TOOLS:
-            return {"ok": False, "error": "bot_chat_only", "note": room_work.BOT_CHAT_ONLY}
-    if name == "work_note":
-        return _note(home, args)
-    if name == "work_directory":
-        return directory_tool.handle(_here(home), args, masked=_masked)
-    store = work_store.Store(home)
-    if name == "work_propose":
-        return _answer_for_another_chat(home, args, session_id, "") or work_coord.propose(home, store, args, session_id)
-    if name == "work_list":
-        _sweep(home, store)
-        return _list(store, args)
-    if name == "work_ask":
-        return _ask(home, store, args, str(session_id).strip())
-    if name == "work_reply":
-        return _reply(home, store, args)
-    if name == "work_tell":
-        return _tell(home, store, args)
-    if name == "work_close":
-        _sweep(home, store)  # after recovery, which mustn't continue what this closes
-        work = store.get(args.get("ref"))
-        if work is None:
-            return _no_such(args.get("ref"))
-        if work.pinned_at and not work.closed_at:
-            return {"ok": False, "ref": work.ref, "error": "pinned",
-                    "note": f"The user pinned {work.ref}, so it stays open until they resolve it. Ask them if "
-                            "they want it resolved."}
-        if work.kind == "ask_in" and work.status in work_store.ACTIVE and not work.closed_at:
-            return _decline(home, store, work)
-        if work.kind == "ask_out" and work.status == "waiting" and not work.closed_at:
-            return _withdraw(home, store, work)
-        if work.kind == "workstream" and work.status in ("starting", "running", "needs_you"):
-            return {"ok": False, "ref": work.ref, "error": "still_running",
-                    "note": f"{work.ref} is still working. Stop it first with work_stop, or let it finish."}
-        if work.closed_at:
-            return {"ok": True, "ref": work.ref, "title": work.title, "note": f"{work.ref} is already closed."}
-        if work.kind == "workstream" and work.reopened_at > work.turn_at:
-            return {"ok": False, "ref": work.ref, "error": "reopened",
-                    "note": f"The user reopened {work.ref}, so it stays open until they resolve it or it runs again."}
-        store.update(work.ref, closed_at=time.time(), resolved_by="bot")
-        store.set_meta(_SHOWN + work.ref, "")  # its cards go with it
-        _show_in_desktop(store, work)
-        closed = {"ok": True, "ref": work.ref, "title": work.title,
-                  "note": f"Closed {work.ref}: {work.title}. It's in the user's Resolved list now."}
-        left = _tidy_worktree(store, work.ref)
-        if left and not left.get("pruned"):
-            closed["worktree"] = left
-            closed["note"] += (f" Its worktree is kept at {left.get('path')} (branch {left.get('branch')}): it has "
-                               "work in it. Tell the user, who decides whether to merge it.")
-        return closed
-    broker = work_broker.Broker(home)
-    _sweep(home, store, broker)
-    if name == "work_start":
-        if room is not None:
-            return _start(home, store, broker, args, _bot_chat_of(home), room=room)
-        if store.coordination() == "ask" and work_coord.self_started(home, session_id, store):
-            return {"ok": False, "error": "ask_first", "note": work_coord.ASK_FIRST_START}
-        return _start(home, store, broker, args, str(session_id).strip())
-    work = store.get(args.get("ref"))
-    if work is None:
-        return _no_such(args.get("ref"))
-    if name == "work_read":
-        return _read(home, work, bool(args.get("transcript")))
-    if work.kind != "workstream":
-        what = (f"{work.ref} is your ask to {_ask_bot(work)}; its answer comes back to you. To add to it, ask "
-                "again with work_ask.") if work.kind == "ask_out" else (
-            f"{work.ref} is an ask from {_ask_bot(work)}. Answer it with work_reply, or start a workstream for it.")
-        return {"ok": False, "ref": work.ref, "error": "ask", "note": what}
-    # How independently the Bot Chat acts counts only in a turn it started
-    # itself (a work update's): the user's own message is acted on as it says.
-    setting = store.coordination() if room is None else "off"
-    own = setting != "off" and work_coord.self_started(home, session_id, store)
-    if own and work.left_alone_at:
-        return {"ok": False, "ref": work.ref, "error": "left_alone",
-                "note": work_coord.LEFT_ALONE.format(ref=work.ref)}
-    if name == "work_stop":
-        if own and setting == "ask":
-            return {"ok": False, "ref": work.ref, "error": "ask_first",
-                    "note": work_coord.ASK_FIRST_STOP.format(ref=work.ref)}
-        return _stop(store, broker, work)
-    if own:
-        count = work_coord.too_many_own_sends(store, work.ref)
-        if count:
-            return {"ok": False, "ref": work.ref, "error": "too_many",
-                    "note": work_coord.TOO_MANY.format(ref=work.ref, count=count)}
-    # Its next report goes where it was last sent from: this room, or the Bot
-    # Chat. Set before the send, so a turn that ends first, or a restart's
-    # lost-send notice, reaches whoever sent it; put back if nothing was sent.
-    here = _room_reply(room) if room is not None else {"to": "coordinator", "session": str(session_id).strip()}
-    before = work.reply_to or {}
-    moved = before != here and (room is not None or _in_room(work))
-    if moved:
-        work = store.update(work.ref, reply_to=here) or work
-    sent: dict = {}
-    try:
-        sent = _send(home, store, broker, work, args, str(session_id), in_room=room is not None,
-                     own=own, ask_first=own and setting == "ask")
-    finally:
-        if moved and not sent.get("ok"):
-            store.update(work.ref, reply_to=before)
-    return sent
-
-
-def _stop(store: work_store.Store, broker: work_broker.Broker, work: work_store.Work) -> dict:
-    home = store.home
-    # Marked first: the interrupted turn's end, which may come before
-    # the interrupt returns, then reads as the stop, not as finished.
-    store.update(work.ref, status="stopped")
-    with _wake_lock:
-        _redirecting.discard((str(home), work.ref))
-        # A stop is its end, whatever its agents bring.
-        waited = _held.pop((str(home), work.ref), None) is not None
-        waiting = _held_timers.pop((str(home), work.ref), None)
-        children = set(_agents.get((str(home), work.ref)) or ())
-        running = bool(children)
-        if running or waited:
-            # Hermes stops them with a running turn only: the turns their
-            # results start find the row stopped and are stopped too. Their
-            # last may have ended already, its results' turn still to come.
-            now = time.time()
-            if len(_stopped_agents) > 512:
-                for stale in [owner for owner, (at, _) in _stopped_agents.items() if now - at >= STOPPED_AGENTS_S]:
-                    del _stopped_agents[stale]
-            _stopped_agents[(str(home), work.ref)] = (now, 0.0 if running else now)
-    if waiting is not None:
-        waiting.cancel()
-    if waited:
-        _keep_held(home, work.ref, None)
-    try:
-        stopped = broker.stop(work.session_id)
-    except Exception as error:  # noqa: BLE001 — a stop that didn't happen leaves it as it was
-        store.update(work.ref, status=work.status, only_if=("stopped",))
-        if not isinstance(error, work_broker.BrokerError):
-            logger.warning("conduit_push: stopping a workstream failed", exc_info=True)
-            error = type(error).__name__
-        return {"ok": False, "ref": work.ref, "error": "hermes", "note": f"Hermes couldn't stop it: {error}"}
-    # Its background agents go with it (app issue 2206), once its turn has
-    # stopped: a stop Hermes refused leaves them running with it.
-    agents = _stop_agents(children) if children else 0
-    with_agents = _with_agents(agents)
-    # A stop ends the continued turn too: the next restart may continue it again.
-    store.set_meta(_CONTINUED + work.ref, "")
-    if stopped:
-        return {"ok": True, "ref": work.ref, "title": work.title, "status": "stopped",
-                "note": f"Stopped {work.ref}: {work.title}{with_agents}. work_send continues it."}
-    if work.status in ("starting", "running", "needs_you"):
-        # Nothing was running, so the row's turn has ended (its end may
-        # have come while this stop was marked): it stays stopped.
-        if work.status == "starting":
-            # Or its brief's turn hasn't begun yet: when it does, it's stopped.
-            store.set_meta(_STOPPED_START + work.ref, str(time.time()))
-        return {"ok": True, "ref": work.ref, "title": work.title, "status": "stopped",
-                "note": (f"{work.ref} wasn't working on anything; it's marked stopped{with_agents}. "
-                         "work_send continues it.")}
-    if children:
-        # Its agents ran on (stopped from its chat, say): they're stopped, and
-        # so is it, so their results' turn finds it stopped, as the app's Stop.
-        return {"ok": True, "ref": work.ref, "title": work.title, "status": "stopped",
-                "note": (f"Stopped {work.ref}{with_agents}. "
-                         + ("" if with_agents else "Its background agents run on, but their results won't start it. ")
-                         + "work_send continues it.")}
-    store.update(work.ref, status=work.status, only_if=("stopped",))
-    return {"ok": True, "ref": work.ref, "title": work.title, "status": work.status,
-            "note": f"{work.ref} wasn't working on anything."}
-
-
 # Asks between bots (C.9)
 
 
@@ -1177,15 +944,6 @@ def stop() -> None:
         logger.debug("conduit_push: couldn't forget the question sources on unload", exc_info=True)
 
 
-def flush_wakes() -> None:
-    """Sends every batched wake now (tests)."""
-    with _wake_lock:
-        pending = list(_wakes.items())
-    for (home, coordinator), (_, timer) in pending:
-        if timer is not None:
-            timer.cancel()
-        _send_wake(Path(home), coordinator)
-
 # work starts through conduit_room_work, in the rooms toolset (room_setup keeps it in every room ceiling, and the
 # room rules let it through only there). Each start, and each message to running work, asks the owner on their
 # phone first (a room's work ask, present_store.ask_room_work): Start, Change it (start with the owner's words) or
@@ -1292,42 +1050,6 @@ _linked_lock = threading.Lock()
 # ``for: W3``) stays with that workstream for every round: the user's marks
 # go to it, through work_send's own path, so a resolved one reopens rather
 # than a new one starting (Eric, 2026-11-08).
-
-
-def owns_review(ref: Any) -> bool:
-    """Whether ref names one of this bot's workstreams (not an ask)."""
-    home = _home()
-    if home is None or not isinstance(ref, str) or not work_store.exists(home):
-        return False
-    try:
-        work = work_store.Store(home).get(ref)
-    except Exception:  # noqa: BLE001 — an unreadable registry owns nothing
-        logger.debug("conduit_push: couldn't read the work registry", exc_info=True)
-        return False
-    return work is not None and work.kind == "workstream"
-
-
-def in_workstream(session_id: Any) -> bool:
-    """Whether the session is one of this bot's workstreams."""
-    return _workstream(session_id)[1] is not None
-
-
-def forward_review(session_id: Any, ref: str, text: str) -> dict:
-    """The user's marks on a review, sent from the Bot Chat to the workstream
-    that made it, as work_send sends them; its answer."""
-    return _handle("work_send", {"ref": ref, "text": text, "how": "after"}, session_id)
-
-
-def _from_a_peer(session_id: str) -> bool:
-    """Whether the chat is a peer's conversation forwarded over A2A: its
-    author is another person, so its questions aren't the owner's to answer
-    (as clarify_loop's card, which isn't offered there either)."""
-    try:
-        from . import clarify_loop
-
-        return clarify_loop._session_source(session_id) == clarify_loop.A2A_SOURCE
-    except Exception:  # noqa: BLE001 — unreadable: a chat's, as before
-        return False
 
 
 _tool_runtime = sys.modules[__name__]
@@ -1546,3 +1268,13 @@ room_turn_begin = partial(tool_linked.room_turn_begin, _tool_runtime)
 room_turn_replied = partial(tool_linked.room_turn_replied, _tool_runtime)
 room_turn_ended = partial(tool_linked.room_turn_ended, _tool_runtime)
 _report_linked = partial(tool_linked._report_linked, _tool_runtime)
+
+handle = partial(tool_dispatch.handle, _tool_runtime)
+_arguments = tool_dispatch._arguments
+_handle = partial(tool_dispatch._handle, _tool_runtime)
+_stop = partial(tool_dispatch._stop, _tool_runtime)
+flush_wakes = partial(tool_lifetime.flush_wakes, _tool_runtime)
+owns_review = partial(tool_reviews.owns_review, _tool_runtime)
+in_workstream = partial(tool_reviews.in_workstream, _tool_runtime)
+forward_review = partial(tool_reviews.forward_review, _tool_runtime)
+_from_a_peer = tool_reviews._from_a_peer
