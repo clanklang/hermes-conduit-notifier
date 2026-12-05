@@ -30,7 +30,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -256,7 +256,7 @@ def _setup(
 
 
 @contextmanager
-def _one_setup_at_a_time() -> Iterator[None]:
+def _one_setup_at_a_time() -> Generator[None]:
     # Two chats of the profile (or the gateway and the CLI) each list the
     # jobs, then create or change them: without this, both would create the
     # same watch, or a list would drop the config of a watch created
