@@ -34,7 +34,7 @@ def _load(name, path):
 watches = _load("conduit_push.call_watches", ROOT / "call_watches.py")
 call_tool = _load("conduit_push.call_tool", ROOT / "call_tool.py")
 calls = importlib.import_module("conduit_push.calls")
-CallStore = sys.modules["conduit_push.calls_store"].CallStore
+CallStore = importlib.import_module("conduit_push.calls_store").CallStore
 
 RUN = "cron_{}_20261011_120000"
 
