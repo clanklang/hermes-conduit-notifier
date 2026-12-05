@@ -81,6 +81,14 @@ def test_work_shim_uses_packaged_module(name: str) -> None:
     assert legacy is packaged
 
 
+@pytest.mark.parametrize("name", ["call_tool", "calls"])
+def test_calls_shim_uses_packaged_module(name: str) -> None:
+    packaged = importlib.import_module(f"conduit_push.conduit.calls.{name}")
+    legacy = importlib.import_module(f"conduit_push.{name}")
+
+    assert legacy is packaged
+
+
 def test_manifest_version_reads_yaml_and_rejects_missing(tmp_path: Path) -> None:
     assert paths.manifest_version()
     (tmp_path / "plugin.yaml").write_text(
