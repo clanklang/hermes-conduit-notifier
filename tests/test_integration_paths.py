@@ -61,7 +61,8 @@ def test_room_shim_uses_packaged_module() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["work_broker", "work_models", "work_trees", "work_watch", "workspace_git"]
+    "name",
+    ["work_broker", "work_models", "work_trees", "work_watch", "workspace_files", "workspace_git"],
 )
 def test_work_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.work.{name}")

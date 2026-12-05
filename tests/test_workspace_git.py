@@ -30,8 +30,8 @@ def _load(name, path):
     return module
 
 
-wf = _load("conduit_workspace_files_git_test", ROOT / "workspace_files.py")
 api = _load("conduit_plugin_api_git", ROOT / "dashboard" / "plugin_api.py")
+wf = api.core._plugin_package_module("workspace_files")
 wg = api.core._plugin_package_module("workspace_git")
 
 

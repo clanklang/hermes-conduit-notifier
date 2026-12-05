@@ -594,13 +594,7 @@ def _workspace_files() -> Any:
     global _workspace_module
     with _workspace_module_lock:
         if _workspace_module is None:
-            path = os.path.join(core._plugin_root(), "workspace_files.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_workspace_files", path)
-            if spec is None or spec.loader is None or not os.path.isfile(path):
-                raise core.TokenError(501, "This plugin install is missing workspace_files.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _workspace_module = module
+            _workspace_module = core._plugin_package_module("workspace_files")
         return _workspace_module
 
 
