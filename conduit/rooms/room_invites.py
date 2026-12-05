@@ -21,8 +21,6 @@ envelopes and this file, and are never logged or shown.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import re
 import sqlite3
@@ -32,7 +30,7 @@ import uuid
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ..chats import session_titles
 from ..notifications import client
@@ -50,6 +48,29 @@ from . import (
     room_posts,
     room_start,
     room_work_news,
+)
+from .invite_locks import _answer_lock
+from .invite_renewals import GRANT as GRANT
+from .invite_renewals import RENEW_S as RENEW_S
+from .invite_renewals import RETRY_S as RETRY_S
+from .invite_renewals import Renewals
+from .invite_starts import START as START
+from .invite_starts import START_TRIES as START_TRIES
+from .invite_starts import Starts, end
+from .invite_starts import peer_id as peer_id
+from .invite_state import KEPT_S as KEPT_S
+from .invite_state import LASTS_S as LASTS_S
+from .invite_state import (
+    _cancel,
+    _ended,
+    _forget_old,
+    _gone,
+    _invite_status,
+    _just_me_can_start,
+    _member,
+    _members,
+    _queue,
+    _todo,
 )
 from .room_membership import (
     LABEL_MAX,
@@ -70,19 +91,21 @@ from .room_membership import (
 from .room_membership import MAX_AGENTS as MAX_AGENTS
 from .room_membership import VERSION as VERSION
 from .room_membership import RoomsError as RoomsError
-from .room_state import _TODO_RANK
 from .room_state import DIRECTORY as DIRECTORY
 from .room_state import FILE_NAME as FILE_NAME
 from .room_state import Store as Store
 
 logger = logging.getLogger(__name__)
 
-INVITE, ANSWER, START = "room.invite", "room.answer", "room.start"
-GRANT, LEAVE, ENDED = "room.grant", "room.leave", "room.ended"
+INVITE, ANSWER = "room.invite", "room.answer"
+
+LEAVE, ENDED = "room.leave", "room.ended"
+
 # "Just me": a person in a room without agents of theirs, who reads its pages and posts in it. From the guest,
 # {in: true} joins while the room waits and {in: false} leaves it once started; from the home, {in: false,
 # reason} says it ended for them. Only sent to a home whose link.hello names it: an older one drops it.
 PERSON = "room.person"
+
 KINDS = (
     INVITE,
     ANSWER,
@@ -99,43 +122,23 @@ KINDS = (
     *room_own_bots.KINDS,
 )
 
-# A draft and its invites last as long as the mailbox holds an envelope.
-LASTS_S = room_links.HOLD_S
 MAX_DRAFTS = 20
+
 MAX_INVITES = 50
+
 PERSON_MAX = room_links.NAME_MAX
-KEPT_S = 30 * 86400
+
 IDLE_S = 2
-START_TRIES = 3
+
 MAX_BACKOFF_S = 300
-# A joined agent gets a fresh grant this often: a grant starts turns for a day (room_join.DISPATCH_S).
-RENEW_S = 12 * 3600
-# A renewal its API server didn't answer is tried again this soon, and that profile's others wait as long.
-RETRY_S = 60
-# What a renewal that couldn't be made waits for, by why (R3): its API server's answer, a policy change undone, a
-# Hermes updated. Its API server refusing the grant, or the grant past its last day, stops its renewals.
-_RENEW_LATER = {
-    "api_server": (RETRY_S, "trying again in a minute"),
-    "policy_changed": (RENEW_S, "trying again in 12 hours"),
-    "unsupported": (RENEW_S, "trying again in 12 hours"),
-}
 
 TAG_RESERVED = RESERVED | {"default", "hermes"}
-
-_answer_lock = threading.Lock()
-_start_lock = threading.Lock()
 
 
 def slots(link_id: str, count: int) -> list[str]:
     """The member ids a Link's agents take in a room this Hermes hosts: never one of its profiles' (they start
     with ``l`` and a hex digest), and never another Link's."""
     return [f"{peer_id(link_id)}-{n}" for n in range(1, count + 1)]
-
-
-def peer_id(link_id: str) -> str:
-    """The peer a Link's agents are in a room this Hermes hosts (their target's ``peer_id``, which Hermes logs
-    as their messages' connection): the slots' prefix, since a Link's id isn't one of Hermes' identifiers."""
-    return f"l{hashlib.sha256(link_id.encode('utf-8')).hexdigest()[:12]}"
 
 
 def people_key(link_ids: Any = (), names: Any = ()) -> list[str]:
@@ -184,8 +187,15 @@ class Rooms:
         self.starter = starter
         self.notify = notify if notify is not None else notify_invite
         self._told: set[str] = set()
-        # Until when a profile's renewals wait for its API server, which didn't answer (R16).
-        self._api_waits: dict[str, int] = {}
+        self._starts = Starts(self.store, self.clock, lambda: self.starter, self._tell_once)
+        self._renewals = Renewals(
+            self.store,
+            self.clock,
+            lambda link_id: self.link(link_id),
+            lambda: self.joiner,
+            self._leave,
+            self._tell_once,
+        )
         self.copies = room_copies.Copies(self, hermes=copier)
         self.posts = room_posts.Posts(self, hermes=poster)
         self.looks = room_looks.Looks(self)
@@ -394,7 +404,7 @@ class Rooms:
                 raise RoomsError("no_draft", "There's no room with that id waiting here", 404)
             if draft["status"] != "waiting" or int(self.clock()) >= draft["expires_at"]:
                 raise RoomsError("not_waiting", "That room isn't waiting to start", 409)
-            self._end(state, room_id, "withdrawn", int(self.clock()))
+            end(state, room_id, "withdrawn", int(self.clock()))
         self.flush()
         return self._shown_draft(room_id, self.store.read()["drafts"][room_id])
 
@@ -1115,538 +1125,11 @@ class Rooms:
 
     # --- The start ---------------------------------------------------------------------------
 
-    def _start_ready(self) -> None:
-        """Starts each draft that's ready: everyone answered, or Start now; then makes the route changes waiting
-        in started rooms. One process at a time on this installation, whichever loop gets there first."""
-        directory = self.store.directory
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if not _start_lock.acquire(blocking=False):
-            return
-        try:
-            with open(directory / ".start.lock", "a+b") as handle:
-                if not room_links._try_lock(handle):
-                    return
-                try:
-                    now = int(self.clock())
-                    for room_id, draft in sorted(
-                        self.store.read()["drafts"].items(),
-                        key=lambda item: (item[1]["created_at"], item[0]),
-                    ):
-                        if draft["status"] == "starting" or (
-                            draft["status"] == "waiting"
-                            and now < draft["expires_at"]
-                            and (
-                                draft["start_now"]
-                                or all(
-                                    person["status"] != "waiting"
-                                    for person in draft["links"].values()
-                                )
-                            )
-                        ):
-                            self._start(room_id)
-                    self._routes()
-                finally:
-                    room_links._unlock(handle)
-        finally:
-            _start_lock.release()
-
     def _follow_gateway(self) -> None:
-        """Rooms go where the gateway keeps them. A room a separate dashboard started in the legacy service is
-        moved into the root gateway's store when the gateway starts, and frozen where it was
-        (gateway/hosted_rooms_gateway_import.py): its draft follows it, so its copies, posts and route changes
-        reach the room that goes on. A draft still waiting to start there starts in the gateway's service
-        instead, while the gateway's rooms loop runs."""
-        drafts = self.store.read()["drafts"]
-        started = [room_id for room_id, draft in drafts.items() if _in_legacy(draft)]
-        waiting = [
-            room_id
-            for room_id, draft in drafts.items()
-            if draft["status"] == "waiting" and draft["where"].get("kind") == "legacy"
-        ]
-        moved: dict[str, dict[str, Any]] = {}
-        for room_id in started:
-            try:
-                where = self.starter.moved(room_id)
-            except Exception:
-                where = None
-            if where is not None:
-                moved[room_id] = where
-        if waiting:
-            try:
-                to_gateway = self.starter.gateway_runs_rooms()
-            except Exception:
-                to_gateway = False
-            if not to_gateway:
-                waiting = []
-        if not moved and not waiting:
-            return
-        with self.store.update() as state:
-            for room_id, where in moved.items():
-                draft = state["drafts"].get(room_id)
-                if draft is not None and _in_legacy(draft):
-                    draft["started_in"] = where
-                    # A route given as Hermes moved the room went to the frozen copy only: each live one is
-                    # made again where the room goes on, unless the move took it along.
-                    for member_id, route in sorted(draft["routes"].items()):
-                        if route == "live":
-                            _todo(draft, member_id, "swap", unseen=True)
-                    logger.info(
-                        "Linked Rooms follows room %s into the gateway's store, where Hermes moved it",
-                        room_id,
-                    )
-            for room_id in waiting:
-                draft = state["drafts"].get(room_id)
-                if (
-                    draft is not None
-                    and draft["status"] == "waiting"
-                    and draft["where"].get("kind") == "legacy"
-                ):
-                    draft["where"] = {"kind": "any"}
-
-    def _start(self, room_id: str) -> None:
-        draft = self.store.read()["drafts"][room_id]
-        try:
-            found = self.starter.find(draft["where"])
-        except room_start.StartError as exc:
-            if exc.code == "unsupported":
-                self._tell_once(
-                    exc.code,
-                    "Linked Rooms can't start rooms with linked people on this Hermes: it "
-                    "has no room service the plugin can use (%s)",
-                    exc,
-                )
-            elif exc.code != "elsewhere":
-                self._tell_once(
-                    exc.code,
-                    "Linked Rooms will start rooms with linked people once Hermes' room "
-                    "service runs (%s)",
-                    exc,
-                )
-            return
-        if draft["members"] is None and not self._settle_members(room_id, draft, found):
-            return
-        draft = self.store.read()["drafts"][room_id]
-        if draft["status"] != "starting":
-            return
-        try:
-            self.starter.create(
-                found, room_id=room_id, name=draft["name"], members=self._roster(draft)
-            )
-        except Exception as exc:
-            logger.warning(
-                "Linked Rooms couldn't create room %s in Hermes' room service (%s)",
-                room_id,
-                type(exc).__name__,
-            )
-            with self.store.update() as state:
-                draft = state["drafts"][room_id]
-                draft["attempts"] += 1
-                if draft["attempts"] >= START_TRIES:
-                    self._end(state, room_id, "start_failed", int(self.clock()))
-            return
-        routes = {}
-        for member in draft["members"]:
-            if member["link"] is None:
-                continue
-            agent = _joined(draft, member)
-            try:
-                self.starter.register(
-                    found,
-                    room_id=room_id,
-                    home_install_id=draft["home_install_id"],
-                    link_id=member["link"],
-                    agent=agent,
-                )
-                routes[member["member_id"]] = "live"
-            except Exception as exc:
-                logger.warning(
-                    "Linked Rooms couldn't give %s's agent in room %s its route (%s); it's cut off",
-                    member["link"],
-                    room_id,
-                    type(exc).__name__,
-                )
-                routes[member["member_id"]] = "cut_off"
-        now = int(self.clock())
-        with self.store.update() as state:
-            draft = state["drafts"][room_id]
-            if draft["status"] != "starting":
-                return  # Hermes disbanded it meanwhile
-            draft.update(
-                status="started", started_at=now, routes=routes, started_in=_started_in(found)
-            )
-            members = [
-                {
-                    "member_id": member["member_id"],
-                    "handle": member["handle"],
-                    "display_name": member["display_name"],
-                    "owner": None
-                    if member["link"] is None
-                    else draft["links"][member["link"]]["name"],
-                }
-                for member in draft["members"]
-            ]
-            seated = {member["link"] for member in draft["members"]} | set(
-                room_copies.just_me(draft)
-            )
-            for link_id, person in draft["links"].items():
-                if person["status"] == "joined" and link_id in seated:
-                    body = {"v": VERSION, "room_id": room_id, "started_at": now, "members": members}
-                    if person.get("just_me") is True:
-                        body["you"] = person["name"]
-                elif person["status"] == "declined":
-                    continue
-                else:
-                    body = {
-                        "v": VERSION,
-                        "room_id": room_id,
-                        "cancelled": True,
-                        "reason": "refused"
-                        if person["status"] == "joined"
-                        else "started_without_you",
-                    }
-                _queue(state, link_id, START, room_id, body, now)
-
-    def _settle_members(self, room_id: str, draft: dict[str, Any], found: room_start.Found) -> bool:
-        """Who the room starts with: this installation's agents, then each joined agent its Hermes didn't
-        refuse at the probe, with handles made unique (plan ruling 3). False when the start waits (for the
-        bridge) or the room has too few agents to start (it ends)."""
-        kept: list[dict[str, Any]] = []
-        for link_id, person in draft["links"].items():
-            if person["status"] != "joined":
-                continue
-            for agent in person["join"]:
-                try:
-                    answer = self.starter.probe(
-                        found,
-                        room_id=room_id,
-                        home_install_id=draft["home_install_id"],
-                        link_id=link_id,
-                        agent=agent,
-                    )
-                except room_bridge.BridgeError as exc:
-                    self._tell_once(
-                        f"bridge:{room_id}",
-                        "Linked Rooms will start room %s once its bridge listens (%s)",
-                        room_id,
-                        exc.code,
-                    )
-                    return False
-                if answer == room_start.REFUSED:
-                    logger.info(
-                        "Linked Rooms left an agent of %s's out of room %s: their Hermes refused its "
-                        "grant, or its catalog changed",
-                        person["name"],
-                        room_id,
-                    )
-                else:
-                    kept.append({**agent, "link": link_id})
-        own = [
-            {
-                "member_id": agent["profile"],
-                "profile": agent["profile"],
-                "handle": agent["handle"],
-                "display_name": agent["display_name"],
-                "link": None,
-            }
-            for agent in draft["own"]
-        ]
-        used: set[str] = set()
-        members = []
-        for member in [*own, *kept]:
-            handle = _unique(cast(str, member["handle"]), used)
-            used.add(handle.casefold())
-            members.append(
-                {
-                    "member_id": member["member_id"],
-                    "profile": member["profile"],
-                    "handle": handle,
-                    "display_name": member["display_name"],
-                    "link": member["link"],
-                    "status": "in",
-                }
-            )
-        now = int(self.clock())
-        with self.store.update() as state:
-            draft = state["drafts"].get(room_id)
-            if draft is None or draft["status"] != "waiting":
-                return False
-            if len(members) < 2:
-                self._end(state, room_id, "too_few", now)
-                return False
-            draft.update(status="starting", members=members)
-        return True
-
-    def _roster(self, draft: dict[str, Any]) -> list[dict[str, Any]]:
-        """The members as Hermes' create_room takes them: a linked agent's target is its Link's peer, its
-        Hermes' installation and its catalog's digest."""
-        roster = []
-        for member in draft["members"]:
-            entry = {
-                name: member[name] for name in ("member_id", "profile", "handle", "display_name")
-            }
-            if member["link"] is not None:
-                catalog = _joined(draft, member)["catalog"]
-                entry["target"] = {
-                    "kind": "peer",
-                    "peer_id": peer_id(member["link"]),
-                    "installation_id": catalog["installation_id"],
-                    "profile": member["profile"],
-                    "capability_digest": catalog["catalog_digest"],
-                }
-            roster.append(entry)
-        return roster
-
-    def _end(self, state: dict[str, Any], room_id: str, reason: str, now: int) -> None:
-        """A draft that won't start, and everyone who answered or hasn't told so."""
-        draft = state["drafts"][room_id]
-        draft.update(status="ended", reason=reason, ended_at=now)
-        for link_id, person in draft["links"].items():
-            if person["status"] != "declined":
-                _queue(
-                    state,
-                    link_id,
-                    START,
-                    room_id,
-                    {"v": VERSION, "room_id": room_id, "cancelled": True, "reason": reason},
-                    now,
-                )
-
-    # --- While a room goes on (N5b) ------------------------------------------------------
-
-    def _routes(self) -> None:
-        """The route changes waiting in started rooms (R15), each in the room service its room started in (R5): a
-        member's fresh grant, or a member that left or was taken out cut off. One that fails is tried on the next
-        passes, START_TRIES times in all."""
-        for room_id, draft in sorted(self.store.read()["drafts"].items()):
-            if draft["status"] != "started" or not draft.get("route_todo"):
-                continue
-            where = draft.get("started_in") or draft["where"]
-            try:
-                found = self.starter.find(where)
-            except room_start.StartError:
-                continue  # its service runs in another process, or isn't running yet
-            for member_id in sorted(draft["route_todo"]):
-                self._route(room_id, member_id, found, where)
-
-    def _route(
-        self, room_id: str, member_id: str, found: room_start.Found, where: dict[str, Any]
-    ) -> None:
-        """The change waiting for a member's route as it is when its turn comes, not as the pass read it (R23): a
-        leave, a take-out or the end since stops a fresh grant, and one that comes while it's made has its own
-        change made after it."""
-        draft = self.store.read()["drafts"].get(room_id)
-        todo = (
-            draft.get("route_todo", {}).get(member_id)
-            if draft is not None and draft["status"] == "started"
-            else None
-        )
-        if todo is None or (draft.get("started_in") or draft["where"]) != where:
-            return  # made meanwhile, the room ended, or it moved: the next pass finds where it is
-        member = next(each for each in draft["members"] if each["member_id"] == member_id)
-        agent = _joined(draft, member)
-        failed = None
-        try:
-            if todo["do"] == "swap":
-                self.starter.swap(
-                    found,
-                    room_id=room_id,
-                    home_install_id=draft["home_install_id"],
-                    link_id=member["link"],
-                    agent=agent,
-                    registered=draft["routes"].get(member_id) == "live" and not todo.get("unseen"),
-                )
-            elif todo["do"] == "revoke":
-                self.starter.revoke(found, room_id=room_id, member_id=member_id)
-            else:
-                self.starter.cut_off(found, room_id=room_id, member_id=member_id)
-        except Exception as exc:
-            failed = type(exc).__name__
-        with self.store.update() as state:
-            draft = state["drafts"].get(room_id)
-            todos = draft.get("route_todo", {}) if draft is not None else {}
-            current = todos.get(member_id)
-            moved = draft is not None and (draft.get("started_in") or draft["where"]) != where
-            if (
-                current is None
-                or moved
-                or current["do"] != todo["do"]
-                or current.get("unseen") != todo.get("unseen")
-                or (todo["do"] == "swap" and _joined(draft, member)["grant"] != agent["grant"])
-            ):
-                return  # another change came meanwhile: the next pass makes it
-            if failed is None:
-                draft["routes"][member_id] = "live" if todo["do"] == "swap" else "cut_off"
-                del todos[member_id]
-            else:
-                current["tries"] += 1
-                if current["tries"] >= START_TRIES:
-                    del todos[member_id]
-                    if todo.get("unseen"):
-                        # The room's service may not have its route at all: it's shown cut off, and the
-                        # member's next fresh grant gives it there as at a start.
-                        draft["routes"][member_id] = "cut_off"
-                        logger.warning(
-                            "Linked Rooms couldn't give member %s its route in room %s where Hermes "
-                            "moved it (%s); it's cut off until its next grant",
-                            member_id,
-                            room_id,
-                            failed,
-                        )
-                    elif todo["do"] == "swap":
-                        logger.warning(
-                            "Linked Rooms couldn't give member %s in room %s its fresh grant (%s); its "
-                            "route keeps the one it has",
-                            member_id,
-                            room_id,
-                            failed,
-                        )
-                    else:
-                        logger.warning(
-                            "Linked Rooms couldn't cut off member %s in room %s (%s); its Hermes refuses "
-                            "its turns instead",
-                            member_id,
-                            room_id,
-                            failed,
-                        )
-            if not todos:
-                draft.pop("route_todo", None)
-
-    def _renew(self) -> None:
-        """Fresh grants for this installation's agents in rooms over Links, each 12 hours after its last (R3,
-        R13): one renewer at a time on the installation, under the answer lock, which a pass never waits for."""
-        now = int(self.clock())
-        due = [
-            (key, agent["member_id"])
-            for key, invite in sorted(self.store.read()["invites"].items())
-            if invite["status"] in ("joined", "started")
-            for agent in invite["joined"]
-            if _due(agent, now)
-        ]
-        if not due or not _answer_lock.acquire(blocking=False):
-            return
-        try:
-            with open(self.store.directory / ".answer.lock", "a+b") as handle:
-                if not room_links._try_lock(handle):
-                    return
-                try:
-                    for key, member_id in due:
-                        self._renew_one(key, member_id)
-                finally:
-                    room_links._unlock(handle)
-        finally:
-            _answer_lock.release()
-
-    def _renew_one(self, key: str, member_id: str) -> None:
-        """One agent's fresh grant, sent to the home in a room.grant. One that can't be made waits, or stops
-        (R3, R16), and never revokes anything; one whose agent went out of the room meanwhile is revoked."""
-        now = int(self.clock())
-        invite = self.store.read()["invites"].get(key)
-        agent = _agent_in(invite, member_id)
-        if agent is None or not _due(agent, now) or self._api_waits.get(agent["profile"], 0) > now:
-            return
-        link_id, room_id, epoch = invite["link"], invite["room_id"], invite["authority_epoch"]
-        shown = self.link(link_id)
-        if shown is None or shown.get("status") != "linked":
-            self._tell_once(
-                f"unlinked:{key}",
-                "Linked Rooms couldn't renew an agent's grant in room %s: this Hermes "
-                "isn't linked with its host any more",
-                room_id,
-            )
-            self._renew_at(key, member_id, None)
-            return
-        try:
-            fresh = self.joiner.renew(agent["grant"], epoch=epoch)
-        except room_join.JoinError as exc:
-            wait, then = _RENEW_LATER.get(exc.code, (None, "it isn't renewed again"))
-            if exc.code == "api_server":
-                self._api_waits[agent["profile"]] = now + RETRY_S
-            self._tell_once(
-                f"renew:{key}:{member_id}:{exc.code}",
-                "Linked Rooms couldn't renew an agent's grant in room %s (%s); %s",
-                room_id,
-                exc.code,
-                then,
-            )
-            self._renew_at(key, member_id, None if wait is None else now + wait)
-            return
-        except Exception as exc:
-            self._tell_once(
-                f"renew:{key}:{member_id}:{type(exc).__name__}",
-                "Linked Rooms couldn't renew an agent's "
-                "grant in room %s (%s); trying again in a minute",
-                room_id,
-                type(exc).__name__,
-            )
-            self._renew_at(key, member_id, now + RETRY_S)
-            return
-        with self.store.update() as state:
-            current = _agent_in(state["invites"].get(key), member_id)
-            if current is not None and state["invites"][key]["authority_epoch"] != epoch:
-                # The room went on at a later epoch while this grant was made (follow_epoch): it's for the
-                # one before, which the room's turns no longer carry. The agent stays due, for the new one.
-                current["renew_at"] = now
-                return
-            if current is not None:
-                current.update(
-                    grant=fresh["grant"],
-                    status_expires_at=fresh["status_expires_at"],
-                    renew_at=now + RENEW_S,
-                )
-                # One still to go is older: only the newest goes.
-                state["outbox"] = [
-                    item
-                    for item in state["outbox"]
-                    if not (
-                        item["kind"] == GRANT
-                        and item["link"] == link_id
-                        and item["body"].get("room_id") == room_id
-                        and item["body"].get("member_id") == member_id
-                    )
-                ]
-                _queue(
-                    state,
-                    link_id,
-                    GRANT,
-                    room_id,
-                    {
-                        "v": VERSION,
-                        "room_id": room_id,
-                        "member_id": member_id,
-                        "grant": fresh["grant"],
-                    },
-                    now,
-                    parts=(member_id, fresh["issued_at"]),
-                )
-        if current is None:
-            # It left the room, or was taken out, while its grant was made: the fresh one goes too.
-            self._leave(link_id, {"grant": fresh["grant"]})
+        self._starts.follow_gateway()
 
     def follow_epoch(self, key: str, epoch: int) -> None:
-        """The room at the other end of an invite goes on at a later authority epoch: Hermes moved it into its
-        gateway's store (gateway/hosted_rooms_gateway_import.py), and a turn it sends now carries that epoch. The
-        invite takes it, and its agents get fresh grants for it on the rooms loop's next pass, which go to the
-        home in a room.grant as a renewal's do."""
-        now = int(self.clock())
-        with self.store.update() as state:
-            invite = state["invites"].get(key)
-            if invite is None or type(epoch) is not int or epoch <= invite["authority_epoch"]:
-                return
-            invite["authority_epoch"] = epoch
-            for agent in invite["joined"]:
-                if agent.get("renew_at") is not None or agent.get("grant"):
-                    agent["renew_at"] = now
-        logger.info(
-            "Linked Rooms' room %s goes on at authority epoch %d: its agents get grants for it",
-            key.split("/", 1)[-1],
-            epoch,
-        )
-
-    def _renew_at(self, key: str, member_id: str, when: int | None) -> None:
-        with self.store.update() as state:
-            agent = _agent_in(state["invites"].get(key), member_id)
-            if agent is not None:
-                agent["renew_at"] = when
+        self._renewals.follow_epoch(key, epoch)
 
     def _leave(self, link_id: str, agent: dict[str, Any]) -> None:
         if not agent.get("grant"):
@@ -1714,10 +1197,10 @@ class Rooms:
         self.flush()
         self._settle()
         if self.joiner is not None:
-            self._renew()
+            self._renewals.renew()
         if self.starter is not None:
             self._follow_gateway()
-            self._start_ready()
+            self._starts.start_ready()
             # A room's start goes before its first page: a member's Hermes drops a page for a room it hasn't heard
             # started, and the home sends it again only after a minute without its answer (room_copies.WAIT_S).
             self.flush()
@@ -1756,7 +1239,7 @@ class Rooms:
         with self.store.update() as state:
             for room_id, draft in list(state["drafts"].items()):
                 if draft["status"] == "waiting" and now >= draft["expires_at"]:
-                    self._end(state, room_id, "lapsed", now)
+                    end(state, room_id, "lapsed", now)
                 elif draft["status"] == "ended" and draft["ended_at"] + KEPT_S < now:
                     del state["drafts"][room_id]
                     forgotten.append(room_id)
@@ -2139,6 +1622,7 @@ def _mention_tag(name: str) -> str:
 
 
 _running: dict[str, Rooms] = {}
+
 _running_lock = threading.Lock()
 
 
@@ -2192,196 +1676,6 @@ def _loop(rooms: Rooms, sleep: Callable[[float], None] = time.sleep) -> None:
                 backoff,
             )
             sleep(backoff)
-
-
-def _just_me_can_start(invite: dict[str, Any]) -> bool:
-    """Whether a room can start with this person in it with no agents: a room needs two agents, so the home's
-    one alone, with nobody else invited who might bring one, never starts (it would end too_few)."""
-    return len(invite["agents"]) >= 2 or bool(invite["people"])
-
-
-def _queue(
-    state: dict[str, Any],
-    link_id: str,
-    kind: str,
-    room_id: str,
-    body: dict,
-    now: int,
-    parts: Any = (),
-) -> None:
-    """An envelope to go, with its message id: the same one queued again goes once. N5a's kinds go once per room
-    and Link (``kind:room_id``); the others' ids name the room and ``parts``, what makes each one (R2), since a
-    Link drops an id it's had in the last week."""
-    message_id = (
-        f"{kind}:{room_id}"
-        if not parts
-        else f"{kind}:{hashlib.sha256(json.dumps([room_id, *parts]).encode('utf-8')).hexdigest()[:32]}"
-    )
-    if all((item["id"], item["link"]) != (message_id, link_id) for item in state["outbox"]):
-        state["outbox"].append(
-            {"id": message_id, "link": link_id, "kind": kind, "body": body, "until": now + LASTS_S}
-        )
-
-
-def _joined(draft: dict[str, Any], member: dict[str, Any]) -> dict[str, Any]:
-    """A linked member's join, with its grant and catalog."""
-    return next(
-        agent
-        for agent in draft["links"][member["link"]]["join"]
-        if agent["member_id"] == member["member_id"]
-    )
-
-
-def _members(draft: dict[str, Any]) -> list[dict[str, Any]]:
-    """A started draft's members, each with its owner (None for this installation's own, else the name its Link
-    has here) and whether it's in the room, left it or was taken out."""
-    return [
-        {
-            "member_id": member["member_id"],
-            "handle": member["handle"],
-            "display_name": member["display_name"],
-            "owner": None if member["link"] is None else draft["links"][member["link"]]["name"],
-            "status": member.get("status", "in"),
-        }
-        for member in draft["members"]
-    ]
-
-
-def _member(draft: dict[str, Any], member: Any) -> dict[str, Any] | None:
-    """A started draft's member by its member id, else by its handle (casefolded, as Hermes' are, with or without
-    @)."""
-    if not isinstance(member, str):
-        return None
-    members = draft["members"] or []
-    handle = member.strip().removeprefix("@").casefold()
-    return next((each for each in members if each["member_id"] == member), None) or next(
-        (each for each in members if each["handle"].casefold() == handle), None
-    )
-
-
-def _todo(draft: dict[str, Any], member_id: str, do: str, *, unseen: bool = False) -> None:
-    """A change to a member's route for the rooms loop to make: it takes the place of one waiting that does no
-    more (R15), with tries of its own. An ``unseen`` swap is for a route the room's service may not have got
-    (its room moved), which it gives again rather than taking as dropped; a swap in its place keeps that."""
-    todos = draft.setdefault("route_todo", {})
-    waiting = todos.get(member_id)
-    if waiting is None or _TODO_RANK[do] >= _TODO_RANK[waiting["do"]]:
-        todos[member_id] = {"do": do, "tries": 0}
-        if do == "swap" and (unseen or (waiting is not None and waiting.get("unseen"))):
-            todos[member_id]["unseen"] = True
-
-
-def _in_legacy(draft: dict[str, Any]) -> bool:
-    """Whether a started room is in the legacy service: where it started, or, for one started before the
-    plugin kept that, where its draft said."""
-    return (
-        draft["status"] == "started"
-        and (draft.get("started_in") or draft["where"]).get("kind") == "legacy"
-    )
-
-
-def _started_in(found: room_start.Found) -> dict[str, Any] | None:
-    """Where a room started, so its route changes go to the same room service (R5); None for a canonical one
-    whose home isn't known, whose changes go where its draft said."""
-    if found.kind != "canonical":
-        return {"kind": "legacy"}
-    if (
-        isinstance(found.home, str)
-        and found.home
-        and isinstance(found.subject, str)
-        and found.subject
-    ):
-        return {"kind": "canonical", "home": found.home, "subject": found.subject}
-    return None
-
-
-def _agent_in(invite: dict[str, Any] | None, member_id: str) -> dict[str, Any] | None:
-    """An invite's agent still joined to its room, started or not yet."""
-    if invite is None or invite["status"] not in ("joined", "started"):
-        return None
-    return next((agent for agent in invite["joined"] if agent["member_id"] == member_id), None)
-
-
-def _due(agent: dict[str, Any], now: int) -> bool:
-    """Whether an agent's grant is due a renewal: one from before renewals (N5a's) is due now, and one whose
-    renewals stopped never."""
-    renew_at = agent.get("renew_at", 0)
-    return renew_at is not None and renew_at <= now
-
-
-def _gone(invite: dict[str, Any], member_ids: Any, reason: str, now: int) -> None:
-    """Agents out of an invite's room, with why (left, removed, disbanded): from joined, with their grants, into
-    gone. The invite ends once none is in: left, when the last one left."""
-    ids = set(member_ids)
-    invite.setdefault("gone", []).extend(
-        {
-            **{name: agent[name] for name in ("member_id", "profile", "handle", "display_name")},
-            "reason": reason,
-        }
-        for agent in invite["joined"]
-        if agent["member_id"] in ids
-    )
-    invite["joined"] = [agent for agent in invite["joined"] if agent["member_id"] not in ids]
-    if not invite["joined"]:
-        invite.update(status="left" if reason == "left" else "ended", reason=reason, ended_at=now)
-
-
-def _unique(handle: str, used: set[str]) -> str:
-    """``handle``, or with ``-2``, ``-3``... when the room has it already (casefolded, as Hermes' are)."""
-    if handle.casefold() not in used:
-        return handle
-    for n in range(2, MAX_AGENTS + 2):
-        suffix = f"-{n}"
-        candidate = f"{handle[: 64 - len(suffix)]}{suffix}"
-        if candidate.casefold() not in used:
-            return candidate
-    raise AssertionError("a room has at most six agents")
-
-
-def _ended(invite: dict[str, Any] | None, now: int) -> RoomsError | None:
-    """Why an invite that hasn't been answered can't be any more, if it can't: the home's word on its room came
-    (started without this installation, or not at all), or it ran out."""
-    if invite is None or invite["status"] != "waiting":
-        return RoomsError("ended", "This room isn't waiting for an answer any more", 409)
-    if now >= invite["expires_at"]:
-        return RoomsError("lapsed", "This invite ran out", 410)
-    return None
-
-
-def _cancel(invite: dict[str, Any], reason: str, now: int) -> None:
-    """An invite whose room won't have this installation's agents: its grants go (each is revoked)."""
-    invite.update(
-        status="cancelled",
-        reason=reason,
-        ended_at=now,
-        joined=[
-            {name: value for name, value in agent.items() if name != "grant"}
-            for agent in invite["joined"]
-        ],
-    )
-
-
-def _forget_old(state: dict[str, Any], now: int) -> None:
-    """Invites that ended (declined, cancelled, left, ended, or lapsed unanswered) a month ago."""
-    for key, invite in list(state["invites"].items()):
-        ended = (
-            invite["ended_at"]
-            if invite["status"] in ("declined", "cancelled", "left", "ended")
-            else (invite["expires_at"] if invite["status"] == "waiting" else None)
-        )
-        if ended is not None and ended + KEPT_S < now:
-            del state["invites"][key]
-
-
-def _invite_status(invite: dict[str, Any], now: int) -> str:
-    return (
-        "lapsed"
-        if invite["status"] == "waiting" and now >= invite["expires_at"]
-        else invite["status"]
-    )
-
-
-# A catalog as Hermes' API server answers it, generously: its own checks run at the start.
 
 
 _PROFILE_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
