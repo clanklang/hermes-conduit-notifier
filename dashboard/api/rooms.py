@@ -748,7 +748,7 @@ _room_planner_module: Any = None
 def _guard_room_planner() -> None:
     global _room_planner_module
     try:
-        path = os.path.join(core._plugin_root(), "room_planner.py")
+        path = os.path.join(core._plugin_root(), "conduit", "rooms", "room_planner.py")
         spec = importlib.util.spec_from_file_location("conduit_push_dashboard_room_planner", path)
         if spec is None or spec.loader is None:
             raise ImportError("This plugin install is missing room_planner.py")
@@ -773,7 +773,7 @@ _room_cutoff_module: Any = None
 def _guard_room_cutoff() -> None:
     global _room_cutoff_module
     try:
-        path = os.path.join(core._plugin_root(), "room_cutoff.py")
+        path = os.path.join(core._plugin_root(), "conduit", "rooms", "room_cutoff.py")
         spec = importlib.util.spec_from_file_location("conduit_push_dashboard_room_cutoff", path)
         if spec is None or spec.loader is None:
             raise ImportError("This plugin install is missing room_cutoff.py")
@@ -798,7 +798,7 @@ _room_wakeups_module: Any = None
 def _guard_room_wakeups() -> None:
     global _room_wakeups_module
     try:
-        path = os.path.join(core._plugin_root(), "room_wakeups.py")
+        path = os.path.join(core._plugin_root(), "conduit", "rooms", "room_wakeups.py")
         spec = importlib.util.spec_from_file_location("conduit_push_dashboard_room_wakeups", path)
         if spec is None or spec.loader is None:
             raise ImportError("This plugin install is missing room_wakeups.py")

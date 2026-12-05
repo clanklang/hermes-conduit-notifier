@@ -207,7 +207,7 @@ def _module(name, source):
 
 
 def _load(name="conduit_room_wakeups"):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "room_wakeups.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "rooms" / "room_wakeups.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

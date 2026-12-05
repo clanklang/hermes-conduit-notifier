@@ -686,7 +686,7 @@ class Member:
         return status, parsed
 
     def _local_api_url(self, profile: str) -> str:
-        from ... import room_setup  # ty: ignore[import-not-found]
+        from . import room_setup
 
         if self._hermes is None:
             self._hermes = room_setup.Hermes.load()

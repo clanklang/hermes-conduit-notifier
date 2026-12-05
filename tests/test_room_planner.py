@@ -83,7 +83,7 @@ def _effective_watermarks(validated, initial_watermarks):
 
 
 def _load(name="conduit_room_planner"):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "room_planner.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "rooms" / "room_planner.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
