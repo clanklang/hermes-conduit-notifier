@@ -263,3 +263,17 @@ def test_thin_root_entrypoint_registers_and_unloads(
     finally:
         for mod_name in [n for n in list(sys.modules) if n == name or n.startswith(name + ".")]:
             del sys.modules[mod_name]
+
+
+@pytest.mark.parametrize("name", ["answer_match", "skip_words", "store_limits"])
+def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
+    part = importlib.import_module(f"conduit_push.conduit.calls.{name}")
+    store = importlib.import_module("conduit_push.conduit.calls.calls_store")
+    public = [
+        n
+        for n, value in vars(part).items()
+        if not n.startswith("_")
+        and (n.isupper() or getattr(value, "__module__", "") == part.__name__)
+    ]
+
+    assert [n for n in public if not hasattr(store, n)] == []
