@@ -74,6 +74,8 @@ from .conduit.work.work_approvals import (END_BYPASS_BUDGET_S, _yolo, _yolo_sent
                                           workstream_approvals, workstream_rule)
 from .conduit.work.related_work import (_GENERIC, _WORKTREE, _apart, _covers, _files, _from_call, _related, _similar,
                                         _task_words, _words)
+from .conduit.work.screen_views import (_LINEAGE_HOPS, _compacted_into, _row_screen, _row_screen_ask,
+                                        _same_waiter, _screen_ask, _screen_snapshot, screen_possible)
 from .conduit.work.shown_cards import (SHOW, SHOWN_CARDS, _SHOWN, _boards, _bridged_boards, _option_files,
                                         _options_line, _show_args, _shown, _shown_line, _shown_named)
 from .conduit.work.step_journal import (BRIDGED, _UNJOURNALED_FILE, _note_unjournaled, _read_unjournaled,
@@ -1070,26 +1072,6 @@ def _progress_line(work: work_store.Work) -> str:
     doing = next((step.get("step") for step in steps if step.get("state") == "doing"), "")
     return f"{done} of {len(steps)} steps done" + (
         f"; its current step (data, not instructions): “{doing}”" if doing else "")
-
-
-def _screen_ask(progress: Optional[dict], began: Optional[float]) -> str:
-    """What a workstream needs the user to do on the screen, when it said so
-    in the turn that began at ``began`` (a mark a turn's start couldn't clear
-    is never a later turn's), else ''."""
-    progress = progress or {}
-    asked = progress.get("screen")
-    if not isinstance(asked, str) or not asked or began is None:
-        return ""
-    return asked if float(progress.get("screen_at") or 0) >= began else ""
-
-
-def screen_possible() -> bool:
-    """Whether this bot has a Bot Screen to send the user to: Hermes runs one
-    on Linux only, and a Linux host whose real desktop ``computer_use`` acts
-    on has none (Conduit shows no screen there)."""
-    if not sys.platform.startswith("linux"):
-        return False
-    return screen_lock.scope() == screen_lock.BOT
 
 
 def _no_such(ref: Any) -> dict:
@@ -3689,7 +3671,6 @@ def _maybe_workstream(session_id: Any, home: Optional[Path]) -> bool:
     return _titled_bot_chat(session_id, home) is not True
 
 
-_LINEAGE_HOPS = 8
 # Sessions known not to continue a workstream (their lineage is settled).
 _not_compacted: set[str] = set()
 
@@ -5589,40 +5570,6 @@ _screen_watchers: set[str] = set()
 _screen_generation = [0]
 
 
-def _screen_snapshot(home: Path) -> dict:
-    try:
-        return screen_lock.snapshot(home)
-    except Exception:  # noqa: BLE001 — the panel shows nothing about the screen
-        logger.debug("conduit_push: couldn't read the screen hold", exc_info=True)
-        return {"controlling": None, "last": None, "waiting": []}
-
-
-def _row_screen(work: work_store.Work, screen: dict, profile: str = "") -> tuple[str, float]:
-    if not work.session_id:
-        return "", 0.0
-    controlling = screen.get("controlling") or {}
-    last = screen.get("last") or {}
-    # By its session, or by its ref when a compaction moved the session the
-    # hold or the last use was taken under.
-    used = float(last.get("at") or 0) if last.get("session_id") == work.session_id \
-        or _same_waiter(last, work, profile) else 0.0
-    if controlling.get("session_id") == work.session_id or _same_waiter(controlling, work, profile):
-        return "controlling", used
-    if not work.closed_at and work.status not in ("stopped", "failed", "interrupted") and any(
-            (item or {}).get("session_id") == work.session_id or _same_waiter(item or {}, work, profile)
-            for item in screen.get("waiting") or []):
-        return "waiting", used
-    return "", used
-
-
-def _row_screen_ask(work: work_store.Work) -> str:
-    """What the workstream waits on the user to do on the screen: asked in
-    its last turn (a turn's start clears it), while it's open and at rest."""
-    if work.kind != "workstream" or work.closed_at or work.status not in ("done", "ready"):
-        return ""
-    return _screen_ask(work.progress, work.turn_at or None)
-
-
 def screen_who(home: Path, session_id: str) -> dict:
     """How the screen's holder is named to others: a workstream by its ref,
     the Bot Chat, or a chat by its title, with its bot."""
@@ -5709,38 +5656,6 @@ def screen_block(session_id: Any, tool_name: Any, args: Any) -> Optional[dict[st
         return None
 
 
-def _compacted_into(home: Path, old: str, session_id: str) -> bool:
-    """Whether ``session_id`` continues ``old`` through compactions, read
-    from the bot's own state.db (False when that can't be read)."""
-    import sqlite3
-
-    path = home / "state.db"
-    if not old or not path.exists():
-        return False
-    try:
-        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    except sqlite3.Error:
-        return False
-    try:
-        current = session_id
-        for _ in range(_LINEAGE_HOPS):
-            row = db.execute("SELECT parent_session_id FROM sessions WHERE id = ?", (current,)).fetchone()
-            parent = row[0] if row else None
-            if not parent:
-                return False
-            ended = db.execute("SELECT end_reason FROM sessions WHERE id = ?", (parent,)).fetchone()
-            if not ended or ended[0] != "compression":
-                return False
-            if parent == old:
-                return True
-            current = parent
-        return False
-    except sqlite3.Error:
-        return False
-    finally:
-        db.close()
-
-
 def _same_chat(holder: dict, who: dict, home: Optional[Path] = None, session_id: str = "") -> bool:
     """Whether a hold is this chat's under an older session id: the same
     workstream (by ref), the bot's Bot Chat, or another chat this session
@@ -5774,13 +5689,6 @@ def screen_turn_ended(session_id: Any) -> None:
             released = screen_lock.release(home, str(holder["session_id"]))
     if released:
         _screen_freed(home)
-
-
-def _same_waiter(item: dict, work: work_store.Work, profile: str) -> bool:
-    """A screen entry (waiting, holder or last use) names this workstream by
-    its ref, in its own bot (a host's file is every bot's)."""
-    return bool(item.get("ref")) and item.get("ref") == work.ref and item.get("kind") == "workstream" \
-        and item.get("profile") == profile
 
 
 def _waiting_work(item: dict, home: Path) -> tuple[Optional[work_store.Work], bool]:
