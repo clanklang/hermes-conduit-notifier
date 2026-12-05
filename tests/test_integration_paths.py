@@ -53,6 +53,14 @@ def test_checkout_paths_point_to_plugin_root() -> None:
     assert paths.skill_path("calling-the-user").is_file()
 
 
+@pytest.fixture
+def hermes_constants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "hermes_constants" not in sys.modules:
+        constants: Any = types.ModuleType("hermes_constants")
+        constants.get_hermes_home = lambda: tmp_path
+        monkeypatch.setitem(sys.modules, "hermes_constants", constants)
+
+
 def test_room_shim_uses_packaged_module() -> None:
     packaged = importlib.import_module("conduit_push.conduit.rooms.room_choices")
     legacy = importlib.import_module("conduit_push.room_choices")
@@ -74,6 +82,7 @@ def test_room_shim_uses_packaged_module() -> None:
         "workspace_git",
     ],
 )
+@pytest.mark.usefixtures("hermes_constants")
 def test_work_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.work.{name}")
     legacy = importlib.import_module(f"conduit_push.{name}")
@@ -82,6 +91,7 @@ def test_work_shim_uses_packaged_module(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", ["call_tool", "call_watches", "calls", "calls_store"])
+@pytest.mark.usefixtures("hermes_constants")
 def test_calls_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.calls.{name}")
     legacy = importlib.import_module(f"conduit_push.{name}")
@@ -305,6 +315,7 @@ def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
         "pulse_tools",
     ],
 )
+@pytest.mark.usefixtures("hermes_constants")
 def test_pulse_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.pulse.{name}")
     legacy = importlib.import_module(f"conduit_push.{name}")
