@@ -76,9 +76,12 @@ from .conduit.work.related_work import (_GENERIC, _WORKTREE, _apart, _covers, _f
                                         _task_words, _words)
 from .conduit.work.shown_cards import (SHOW, SHOWN_CARDS, _SHOWN, _boards, _bridged_boards, _option_files,
                                         _options_line, _show_args, _shown, _shown_line, _shown_named)
+from .conduit.work.step_journal import (BRIDGED, _UNJOURNALED_FILE, _note_unjournaled, _read_unjournaled,
+                                        _reads_only, _retire_auto_continue, _shown_tool, _take_unjournaled)
 from .conduit.work.step_summaries import _masked, _summary
 from .conduit.work.tool_schemas import ANSWER_CHARS, ASK_CHARS, EMOJI, LINK_RULE, SCHEMAS
 from .conduit.work.work_links import _link
+from .conduit.work.work_notes import _note, _notes_path, _read_notes
 from .conduit.work.work_resolution import (_SHOWN_RESOLVED, _show_in_desktop, _show_resolved_once, _tidy_worktree,
                                            _worktree_back, _worktree_of)
 from .conduit.work.work_text import _ago, _cut
@@ -186,8 +189,6 @@ _PROGRESS_ALSO = {"pending": "todo", "not_started": "todo", "open": "todo", "in_
                   "running": "doing", "started": "doing", "completed": "done", "complete": "done", "finished": "done"}
 SCREEN_ASK_CHARS = 120
 # The coordinator's notes on its bot's work, given to every new workstream.
-NOTES_FILE = "work-notes.md"
-NOTES_CHARS = 3000
 # What a new workstream's brief quotes of the user's own last message.
 USER_WORDS_CHARS = 1500
 # Asks between bots (C.9): what an ask, an answer and a note carry, how many
@@ -1502,66 +1503,6 @@ def _users_words(home: Path, coordinator: str) -> str:
     return row[0].strip()
 
 
-def _notes_path(home: Path) -> Path:
-    return work_store.path_for(home).parent / NOTES_FILE
-
-
-def _read_notes(home: Path) -> str:
-    try:
-        return _notes_path(home).read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return ""
-
-
-_notes_lock = threading.Lock()
-
-
-def _note(home: Path, args: dict) -> dict:
-    """The coordinator's notes on its bot's work (C.11): facts and
-    preferences every new workstream is told."""
-    import tempfile
-
-    how = str(args.get("how") or "add").strip().lower()
-    if how not in ("add", "replace", "clear"):
-        return {"ok": False, "error": "how", "note": "how is add, replace or clear. Nothing was changed."}
-    text = str(args.get("text") or "").strip()
-    if how == "add":
-        text = " ".join(text.split())  # one note, one line
-    if not text and how != "clear":
-        return {"ok": False, "error": "missing",
-                "note": "Say what to note." if how == "add" else "Give all the notes, or use how=clear."}
-    path = _notes_path(home)
-    with _notes_lock:
-        try:
-            old = path.read_text(encoding="utf-8").strip() if path.exists() else ""
-        except (OSError, ValueError):
-            # Left as it is: rewriting it would lose what's there.
-            return {"ok": False, "error": "unreadable",
-                    "note": f"The notes file ({path}) can't be read as UTF-8 text, so it was left alone."}
-        new = "" if how == "clear" else text if how == "replace" else (f"{old}\n- {text}" if old else f"- {text}")
-        if len(new) > NOTES_CHARS:
-            return {"ok": False, "error": "too_long", "chars": len(old),
-                    "note": f"Your notes would pass {NOTES_CHARS} characters. Rewrite them shorter with "
-                            "how=replace, keeping what still matters."}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".work-notes-",
-                                         suffix=".tmp", delete=False) as temp:
-            name = temp.name
-            try:
-                temp.write(new + "\n" if new else "")
-            except BaseException:
-                temp.close()
-                Path(name).unlink(missing_ok=True)
-                raise
-        try:
-            Path(name).replace(path)
-        except BaseException:
-            Path(name).unlink(missing_ok=True)
-            raise
-    return {"ok": True, "chars": len(new), "notes": new,
-            "note": "Noted. New workstreams get these notes." if new else "Notes cleared."}
-
-
 # Asks between bots (C.9)
 
 
@@ -2515,31 +2456,6 @@ def _sweep_once(home: Path, store: work_store.Store, broker: Optional[work_broke
 # Recovery after a restart (C.7): recover the work, never re-run it blindly
 
 
-# Tools whose step changes nothing outside the chat: an open one doesn't make
-# a stopped turn uncertain. An allow list: a tool nobody classified counts as
-# one that changes things.
-READ_TOOLS = frozenset({"read_file", "search_files", "web_search", "web_extract", "session_search", "skills_list",
-                        "skill_view", "conduit_health", "conduit_location", "conduit_inbox", "clarify", "todo",
-                        "work_progress", "work_list", "work_read", "tool_search", "tool_describe"})
-# A bridged step's journal name: this, then the tools its tool_call calls.
-BRIDGED = "tool_call:"
-
-
-def _shown_tool(tool: str) -> str:
-    """A step's tool as the model and the user know it: a bridged step by
-    the tools it called, or as tool_call when they couldn't be read."""
-    if not tool.startswith(BRIDGED):
-        return tool
-    return tool[len(BRIDGED):].replace(",", ", ") or "tool_call"
-
-
-def _reads_only(tool: str) -> bool:
-    """A step that changes nothing: a read, or a tool_call whose every call
-    is one (a call that can't be read counts as a change)."""
-    if tool.startswith(BRIDGED):
-        names = [name for name in tool[len(BRIDGED):].split(",") if name]
-        return bool(names) and all(name in READ_TOOLS for name in names)
-    return tool in READ_TOOLS
 # Meta key: a workstream continued after a restart, until a turn of it ends.
 _CONTINUED = "continued:"
 # Meta key: a start stopped before its brief's turn began (the time of the
@@ -2750,89 +2666,6 @@ def _recover_one(home: Path, store: work_store.Store, broker: Optional[work_brok
 # What the load-time marker pass found that the sweep must still act on
 # (it cleared an "unsure" marker the sweep then won't see), by home and session.
 _load_verdicts: dict[tuple[str, str], str] = {}
-
-
-# Steps whose journal row couldn't be written, by session, kept in a file
-# of their own (in the bot's conduit/ folder) for recovery to count.
-_UNJOURNALED_FILE = "work-unjournaled.json"
-_unjournaled_lock = threading.Lock()
-
-
-def _note_unjournaled(home: Path, session_id: str, tool: str) -> None:
-    """Written outside the registry, which is what just failed."""
-    path = Path(home) / "conduit" / _UNJOURNALED_FILE
-    with _unjournaled_lock:
-        try:
-            data = _read_unjournaled(path)
-            data[session_id] = {"at": time.time(), "tool": tool}
-            newest = dict(sorted(data.items(), key=lambda item: item[1].get("at", 0), reverse=True)[:200])
-            temp = path.with_suffix(".tmp")
-            temp.write_text(json.dumps(newest), encoding="utf-8")
-            temp.replace(path)
-        except Exception:  # noqa: BLE001
-            logger.warning("conduit_push: couldn't note a workstream step its journal missed", exc_info=True)
-
-
-def _read_unjournaled(path: Path) -> dict[str, dict]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    except (OSError, ValueError):
-        return {}
-    return {key: value for key, value in data.items() if isinstance(value, dict)} if isinstance(data, dict) else {}
-
-
-def _take_unjournaled(home: Path, sessions: set[str]) -> dict[str, dict]:
-    """The missed steps of these sessions, taken out of the file as
-    recovery reads them; other sessions' stay for a later restart."""
-    path = Path(home) / "conduit" / _UNJOURNALED_FILE
-    with _unjournaled_lock:
-        data = _read_unjournaled(path)
-        taken = {key: value for key, value in data.items() if key in sessions}
-        if taken:
-            rest = {key: value for key, value in data.items() if key not in sessions}
-            try:
-                if rest:
-                    temp = path.with_suffix(".tmp")
-                    temp.write_text(json.dumps(rest), encoding="utf-8")
-                    temp.replace(path)
-                else:
-                    path.unlink()
-            except OSError:
-                logger.debug("conduit_push: couldn't update the missed-steps file", exc_info=True)
-    return taken
-
-
-def _retire_auto_continue(home: Path, session_id: str) -> str:
-    """Hermes re-runs a crash-killed turn when its chat is reopened soon
-    after (``desktop.auto_continue``): for a workstream that's the blind
-    re-run recovery is there to prevent, so its marker goes ("cleared";
-    "none" when there was none). A marker a live sibling process wrote is
-    its own account of a running turn and stays ("held"). "unsure": one
-    whose writer couldn't be checked, cleared but maybe still running.
-    "failed": a marker that couldn't be read or cleared, which Hermes may
-    still act on."""
-    try:
-        from tui_gateway.turn_marker import clear_turn_marker, marker_writer_state, read_turn_marker
-    except Exception:  # noqa: BLE001 — a Hermes without it has no re-run to retire
-        return "none"
-    try:
-        marker = read_turn_marker(home, session_id)
-        if marker is None:
-            return "none"
-        import os
-
-        state = marker_writer_state(marker)
-        if state == "alive" and marker.get("writer_pid") != os.getpid():
-            return "held"
-        # Cleared unless provably alive: Hermes' own resume re-runs an
-        # "unknown" one. Whether to continue is left to the user then.
-        clear_turn_marker(home, session_id)
-        if state != "dead" and marker.get("writer_pid") != os.getpid():
-            return "unsure"
-    except Exception:  # noqa: BLE001
-        logger.warning("conduit_push: couldn't retire a workstream's turn marker", exc_info=True)
-        return "failed"
-    return "cleared"
 
 
 def _replay(home: Path, store: work_store.Store, broker: Optional[work_broker.Broker] = None) -> None:
