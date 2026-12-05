@@ -1496,7 +1496,7 @@ def _gateway_runs_rooms(root: Path) -> bool:
 
 def _close_bridge(root: Path) -> None:
     """Stops this process's room bridge for the installation (room_bridge_home), which runs with the lease."""
-    from ... import room_bridge_home  # ty: ignore[import-not-found]
+    from . import room_bridge_home
 
     home = room_bridge_home._homes.get(str(Path(root)))
     if home is None:
