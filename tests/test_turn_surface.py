@@ -49,7 +49,7 @@ def _load(name, path):
     return module
 
 
-surfaces = _load("conduit_push.turn_surface", ROOT / "turn_surface.py")
+surfaces = importlib.import_module("conduit_push.turn_surface")
 plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 api = _load("conduit_plugin_api_turn_surface", ROOT / "dashboard" / "plugin_api.py")
 

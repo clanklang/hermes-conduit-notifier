@@ -41,7 +41,7 @@ def holds(monkeypatch):
     monkeypatch.setitem(sys.modules, "agent.auxiliary_client", client)
     monkeypatch.setitem(sys.modules, "agent.conversation_compression", compression)
     monkeypatch.setitem(sys.modules, "hermes_constants", constants)
-    spec = importlib.util.spec_from_file_location("conduit_push_helper_holds_test", ROOT / "helper_holds.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_helper_holds_test", ROOT / "conduit" / "chats" / "helper_holds.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.client, module.compression, module.held, module.warned = client, compression, held, warned
@@ -103,7 +103,7 @@ def test_hermes_words_stand_when_nothing_is_on_hold_or_for_other_warnings(holds)
 
 
 def test_one_minute_is_singular():
-    spec = importlib.util.spec_from_file_location("conduit_push_helper_holds_words", ROOT / "helper_holds.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_helper_holds_words", ROOT / "conduit" / "chats" / "helper_holds.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert "(about 1 more minute)" in module.held_warning(["zai"], 20)

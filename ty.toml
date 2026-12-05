@@ -5,6 +5,7 @@ python-version = "3.11"
 include = [
     "__init__.py",
     "conduit/__init__.py",
+    "conduit/chats",
     "conduit/integration",
     "conduit/notifications",
     "dev/test_lanes.py",

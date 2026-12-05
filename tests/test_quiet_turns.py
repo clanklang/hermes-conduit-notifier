@@ -20,7 +20,7 @@ def _load(name, path):
     return module
 
 
-quiet_turns = _load("conduit_quiet_turns_test", ROOT / "quiet_turns.py")
+quiet_turns = _load("conduit_quiet_turns_test", ROOT / "conduit" / "chats" / "quiet_turns.py")
 api = _load("conduit_plugin_api_quiet_turns", ROOT / "dashboard" / "plugin_api.py")
 
 

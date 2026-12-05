@@ -60,7 +60,7 @@ def test_a_chat_open_on_two_clients_reads_as_theirs(tmp_path, second, expected):
     home.mkdir()
     env = {"HERMES_HOME": str(home), "PATH": "/usr/bin:/bin", "NO_COLOR": "1"}
     answer = tmp_path / "answer.json"
-    out = subprocess.run([sys.executable, "-c", PROBE, str(ROOT / "reply_sources.py"), json.dumps(second), str(answer)],
+    out = subprocess.run([sys.executable, "-c", PROBE, str(ROOT / "conduit" / "chats" / "reply_sources.py"), json.dumps(second), str(answer)],
                          env=env, capture_output=True, text=True, timeout=300, cwd=home)
     assert out.returncode == 0, out.stderr[-4000:]
     found = json.loads(answer.read_text())
@@ -100,7 +100,7 @@ def test_a_turn_on_the_authority_names_the_client_that_sent_it(tmp_path):
     home.mkdir()
     env = {"HERMES_HOME": str(home), "PATH": "/usr/bin:/bin", "NO_COLOR": "1"}
     answer = tmp_path / "answer.json"
-    out = subprocess.run([sys.executable, "-c", CLIENT_PROBE, str(ROOT / "reply_sources.py"), str(answer)],
+    out = subprocess.run([sys.executable, "-c", CLIENT_PROBE, str(ROOT / "conduit" / "chats" / "reply_sources.py"), str(answer)],
                          env=env, capture_output=True, text=True, timeout=300, cwd=home)
     assert out.returncode == 0, out.stderr[-4000:]
     found = json.loads(answer.read_text())

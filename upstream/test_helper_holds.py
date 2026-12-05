@@ -56,7 +56,7 @@ def test_hermes_leaves_a_fallback_the_deadline_stopped_off_hold(holds: Any, know
 def test_the_guards_are_on_hermes(holds: Any) -> None:
     from agent import conversation_compression
 
-    spec = importlib.util.spec_from_file_location("conduit_helper_holds", ROOT / "helper_holds.py")
+    spec = importlib.util.spec_from_file_location("conduit_helper_holds", ROOT / "conduit" / "chats" / "helper_holds.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

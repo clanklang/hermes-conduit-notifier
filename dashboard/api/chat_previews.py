@@ -21,7 +21,7 @@ _chat_previews_limiter = core._MintLimiter(240, 60.0, message="Too many preview 
 def read_latest_preview(body: Any) -> Dict[str, Any]:
     if not isinstance(body, dict) or not isinstance(body.get("ids"), list):
         raise core.TokenError(400, "Expected a JSON object with ids")
-    module = core._plugin_package_module("chat_unread")
+    module = core._plugin_package_module("conduit.chats.chat_unread")
     hermes = core._plugin_package_module("pulse_hermes")
     from hermes_constants import get_hermes_home
 

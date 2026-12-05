@@ -77,7 +77,7 @@ host = _load("conduit_push.pulse_host", ROOT / "pulse_host.py")
 ledger = _load("conduit_push.pulse_ledger", ROOT / "pulse_ledger.py")
 report = _load("conduit_push.pulse_report", ROOT / "pulse_report.py")
 candidates = _load("conduit_push.pulse_candidates", ROOT / "pulse_candidates.py")
-compaction_skip = _load("conduit_push.compaction_skip", ROOT / "compaction_skip.py")
+compaction_skip = importlib.import_module("conduit_push.compaction_skip")
 memory = _load("conduit_push.pulse_memory", ROOT / "pulse_memory.py")
 
 SID = "20261019_165824_560887"  # a Conduit chat's stored id, as Eric's host showed it
@@ -690,7 +690,7 @@ def test_a_taken_over_chat_is_put_on_pulses_model_again(monkeypatch):
 def test_one_takeover_waits_on_hermes_at_a_time(monkeypatch):
     import threading
 
-    takeover = _load("conduit_push.chat_takeover", ROOT / "chat_takeover.py")
+    takeover = importlib.import_module("conduit_push.chat_takeover")
     release = threading.Event()
     monkeypatch.setattr(takeover, "modules", lambda: (object(), object()))
     monkeypatch.setattr(takeover, "home", lambda: "home")
@@ -705,8 +705,11 @@ def test_one_takeover_waits_on_hermes_at_a_time(monkeypatch):
 
 
 def test_the_dashboard_and_pulse_copies_share_one_takeover_lock():
-    pulse_copy = _load("conduit_push.chat_takeover", ROOT / "chat_takeover.py")
-    dashboard_copy = _load("conduit_push_dashboard_pkg.chat_takeover", ROOT / "chat_takeover.py")
+    pulse_copy = importlib.import_module("conduit_push.chat_takeover")
+    spec = importlib.util.spec_from_file_location("conduit_plugin_api_pulse_takeover", ROOT / "dashboard" / "plugin_api.py")
+    api = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(api)
+    dashboard_copy = api.core._plugin_package_module("conduit.chats.chat_takeover")
     assert pulse_copy is not dashboard_copy
     assert pulse_copy._in_process is dashboard_copy._in_process
 
@@ -4200,14 +4203,14 @@ def test_pulse_routes(remembering, db, monkeypatch):
 
 
 def test_take_over_names_why_it_could_not(monkeypatch):
-    takeover = _load("conduit_push.chat_takeover", ROOT / "chat_takeover.py")
+    takeover = importlib.import_module("conduit_push.chat_takeover")
     monkeypatch.setattr(takeover, "modules", lambda: (_ for _ in ()).throw(
         takeover.TakeoverError(501, "This Hermes version can't hand a chat over")))
     assert host.take_over([SID]) == "This Hermes version can't hand a chat over"
 
 
 def test_take_over_turns_any_failure_into_a_reason(monkeypatch):
-    takeover = _load("conduit_push.chat_takeover", ROOT / "chat_takeover.py")
+    takeover = importlib.import_module("conduit_push.chat_takeover")
     monkeypatch.setattr(takeover, "modules", lambda: (_ for _ in ()).throw(OSError("disk")))
     assert host.take_over([SID]) == "takeover failed: OSError"
 
@@ -4215,7 +4218,7 @@ def test_take_over_turns_any_failure_into_a_reason(monkeypatch):
 def test_a_takeover_that_hangs_is_abandoned(monkeypatch):
     import threading
 
-    takeover = _load("conduit_push.chat_takeover", ROOT / "chat_takeover.py")
+    takeover = importlib.import_module("conduit_push.chat_takeover")
     release, seen = threading.Event(), []
 
     def stuck(ids, *, abandoned, **_):

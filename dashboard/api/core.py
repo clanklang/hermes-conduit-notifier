@@ -623,7 +623,7 @@ PLUGIN_NAME = "conduit_push"
 # through these.
 
 def _gateway_chats() -> Any:
-    return _plugin_package_module("gateway_chats")
+    return _plugin_package_module("conduit.chats.gateway_chats")
 
 
 def _gateway_runner() -> Any:

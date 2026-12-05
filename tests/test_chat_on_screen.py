@@ -48,7 +48,7 @@ def _load(name, path):
     return module
 
 
-on_screen = _load("conduit_push.chat_on_screen", ROOT / "chat_on_screen.py")
+on_screen = importlib.import_module("conduit_push.chat_on_screen")
 plugin = _load("conduit_push.plugin_hooks", ROOT / "plugin_hooks.py")
 api = _load("conduit_plugin_api_chat_on_screen", ROOT / "dashboard" / "plugin_api.py")
 

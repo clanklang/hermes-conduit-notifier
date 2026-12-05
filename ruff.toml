@@ -3,6 +3,7 @@ line-length = 100
 include = [
     "__init__.py",
     "conduit/__init__.py",
+    "conduit/chats/**/*.py",
     "conduit/integration/**/*.py",
     "conduit/notifications/**/*.py",
     "dev/test_lanes.py",

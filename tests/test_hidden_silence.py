@@ -31,7 +31,7 @@ def quiet(monkeypatch):
     monkeypatch.setitem(sys.modules, "gateway", gateway)
     monkeypatch.setitem(sys.modules, "gateway.response_filters", filters)
     monkeypatch.delitem(sys.modules, "conduit_push_hidden_silence_guards", raising=False)
-    spec = importlib.util.spec_from_file_location("conduit_push_hidden_silence_test", ROOT / "hidden_silence.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_hidden_silence_test", ROOT / "conduit" / "chats" / "hidden_silence.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.filters, module.own, module.calls = filters, silence_allowed, calls

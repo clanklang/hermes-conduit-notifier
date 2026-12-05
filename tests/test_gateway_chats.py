@@ -19,6 +19,14 @@ if "conduit_push" not in sys.modules:
     sys.modules["conduit_push"] = _pkg
 
 from conduit_push import gateway_chats, pulse_host, turn_surface  # noqa: E402
+from conduit_push.conduit.chats import gateway_chats as packaged_gateway_chats  # noqa: E402
+from conduit_push.conduit.chats import gateway_link  # noqa: E402
+from conduit_push.conduit.chats import turn_surface as packaged_turn_surface  # noqa: E402
+
+
+def test_root_chat_imports_are_aliases_of_packaged_modules():
+    assert gateway_chats is packaged_gateway_chats
+    assert turn_surface is packaged_turn_surface
 
 
 class FakeConnection:
@@ -668,7 +676,7 @@ def test_a_views_own_record_answers_which_approvals_a_chat_waits_on(gateway, mon
     viewers.clear()
     assert chats.seen_approvals(transport, "/home", "w1") is None
     viewers.add("sub")
-    monkeypatch.setattr(gateway_chats, "SEEN_APPROVALS_MAX_AGE_S", -1.0)
+    monkeypatch.setattr(gateway_link, "SEEN_APPROVALS_MAX_AGE_S", -1.0)
     assert chats.seen_approvals(transport, "/home", "w1") is None
     monkeypatch.undo()
     monkeypatch.setattr(gateway_chats, "_viewing", lambda home, sid, subscription: True)

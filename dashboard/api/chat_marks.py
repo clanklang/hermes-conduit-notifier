@@ -18,7 +18,7 @@ _chat_marks_limiter = core._MintLimiter(240, 60.0, message="Too many Done change
 
 
 def _store() -> Any:
-    module = core._plugin_package_module("chat_marks_store")
+    module = core._plugin_package_module("conduit.chats.chat_marks_store")
     return module, module.ChatMarksStore(core._calls_home())
 
 
