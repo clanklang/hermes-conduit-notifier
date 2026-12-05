@@ -26,95 +26,113 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
 import os
-import re
-import secrets
 import threading
 import time
-import urllib.parse
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
-try:
-    import msvcrt
-except ImportError:  # everything but Windows
-    msvcrt = None  # type: ignore[assignment]
-
 from ... import sealing  # ty: ignore[import-not-found]
 from . import room_envelope, room_identity, room_mailbox
+from .link_locks import _try_lock as _try_lock
+from .link_locks import _unlock as _unlock
+from .link_protocol import INVITE_TTL_S as INVITE_TTL_S
+from .link_protocol import LONGEST_INVITE_S as LONGEST_INVITE_S
+from .link_protocol import MAX_HELLO_KINDS as MAX_HELLO_KINDS
+from .link_protocol import NAME_MAX as NAME_MAX
+from .link_protocol import URL_PREFIX as URL_PREFIX
+from .link_protocol import Invite as Invite
+from .link_protocol import Received as Received
+from .link_protocol import _accept_fields as _accept_fields
+from .link_protocol import _canonical_mailbox as _canonical_mailbox
+from .link_protocol import _checked_name as _checked_name
+from .link_protocol import _invite_sender as _invite_sender
+from .link_protocol import _is_id as _is_id
+from .link_protocol import _is_token, _key_of, _link_error, _name, _new_id, _peer_mailbox
+from .link_protocol import _link_sender as _link_sender
+from .link_protocol import _own_from as _own_from
+from .link_protocol import _peer_from as _peer_from
+from .link_protocol import _words as _words
+from .link_protocol import parse_invite as parse_invite
+from .link_records import ACCEPT as ACCEPT
+from .link_records import CONFIRM as CONFIRM
+from .link_records import HOLD_S as HOLD_S
+from .link_records import OWN as OWN
+from .link_records import REMOVE as REMOVE
+from .link_records import UNANSWERED_S as UNANSWERED_S
+from .link_records import UNHEARD_S as UNHEARD_S
+from .link_records import (
+    _accept_went,
+    _accepted,
+    _clean_up,
+    _forget,
+    _knows,
+    _linked_with,
+    _outgoing,
+    _queue_own,
+    _resend_own,
+    _senders,
+    _shown,
+    _status,
+)
+from .link_records import _has_work as _has_work
+from .link_records import _next_own_seq as _next_own_seq
+from .link_records import own_links as own_links
 from .link_state import DIRECTORY as DIRECTORY
 from .link_state import FILE_NAME as FILE_NAME
-from .link_state import VERSION, _public_key, _Store
+from .link_state import VERSION, _Store
 from .link_state import LinkError as LinkError
 from .link_state import _empty as _empty
 
 logger = logging.getLogger(__name__)
 
 LEASE_NAME = ".lease"
+
 SEND_LOCK_NAME = ".send.lock"
-URL_PREFIX = "conduit://link/"
+
 ENV_URL = "CONDUIT_ROOMS_MAILBOX_URL"
+
 ENV_REGISTRATION = "CONDUIT_ROOMS_MAILBOX_REGISTRATION"
 
-INVITE_TTL_S = 24 * 3600
-# Past this, with a day's slack for its maker's clock, an invite can't be one
-# this plugin made.
-LONGEST_INVITE_S = 2 * INVITE_TTL_S
-# What the mailbox holds an envelope for. A Link still waiting a day past it
-# was never answered: its accept or its confirm expired there.
-HOLD_S = 7 * 86400
-UNANSWERED_S = HOLD_S + 86400
 # How far behind this host's the mailbox's clock can be while it still takes
 # this Hermes' signed requests: an invite is swept only once a read that began
 # this long after it ran out found nothing more for it.
 MAILBOX_SKEW_S = room_mailbox.SIGNATURE_WINDOW_S
+
 # The mailbox takes 64 senders an inbox: one a Link, one a waiting invite.
 MAX_INVITES = 10
+
 MAX_LINKS = 50
-NAME_MAX = 64
+
 MAX_SEEN = 512
+
 # While nothing is waiting, how often the loop looks at links.json, so it
 # soon sees an invite the CLI made; and the longest it waits after a failed
 # pass.
 IDLE_S = 2
+
 MAX_BACKOFF_S = 300
+
 MAX_PAGES = 20
+
 HANDLER_TRIES = 3
 
-ACCEPT, CONFIRM, REMOVE = "link.accept", "link.confirm", "link.remove"
 # What each side's plugin is and the kinds it takes, so a Link whose plugins
 # differ says which one to update instead of dropping envelopes unseen. Sent
 # again when the plugin or its kinds change, and every HELLO_AGAIN_S, inside
 # the mailbox's hold, for a side that restored an older links.json.
 HELLO = "link.hello"
-HELLO_AGAIN_S = 6 * 24 * 3600
-# Your own Hermes on both ends (multi-instance plan, Rooms 1): each side says
-# whether it marked the Link as its owner's own, with a number that only grows,
-# so the later of two changes holds whatever order they arrive in. A Link is
-# its owner's own only while both sides say so (``own_links``); a plugin
-# before 0.169 drops it, and that side never says so. Sent again with each
-# hello, and when the other side's plugin changes, for a side that restored
-# an older links.json or was updated to take it.
-OWN = "link.own"
-UNHEARD_S = 7 * 24 * 3600
-_PLUGIN = re.compile(r"^\d{1,6}(?:\.\d{1,6}){1,3}\Z")
-MAX_HELLO_KINDS = 128
 
-_ID = re.compile(r"^[A-Za-z0-9_-]{1,48}\Z")
-_INVITE_FIELDS = frozenset({"v", "name", "sign", "seal", "mailbox", "invite", "token", "exp"})
-_ACCEPT_FIELDS = frozenset({"sign", "seal", "name", "mailbox", "token", "invite", "invite_token"})
+HELLO_AGAIN_S = 6 * 24 * 3600
+
 _send_lock = threading.Lock()
+
 _holding = threading.local()
+
 _warned_url: set[tuple[str, str]] = set()
 
 HANDLERS: dict[str, Callable[[Received], None]] = {}
@@ -123,34 +141,6 @@ HANDLERS: dict[str, Callable[[Received], None]] = {}
 class AcceptKept(LinkError):
     """An accept the mailbox didn't take yet: its Link waits, and the loop
     tries it again while the invite lasts."""
-
-
-@dataclass(frozen=True)
-class Invite:
-    """What an invite URL holds."""
-
-    name: str
-    sign: bytes
-    seal: bytes
-    mailbox: str
-    id: str
-    token: str = field(repr=False)
-    expires_at: int
-
-
-@dataclass(frozen=True)
-class Received:
-    """An envelope from a linked installation, for its kind's handler:
-    ``root`` is the installation it came to, and ``age`` how long it waited
-    at the mailbox by the mailbox's clock (None when the read had no Date)."""
-
-    link_id: str
-    kind: str
-    message_id: str
-    at: int
-    body: dict
-    age: int | None = None
-    root: Path | None = None
 
 
 def handles(kind: str) -> Callable[[Callable[[Received], None]], Callable[[Received], None]]:
@@ -164,61 +154,6 @@ def handles(kind: str) -> Callable[[Callable[[Received], None]], Callable[[Recei
         return handler
 
     return register
-
-
-def parse_invite(url: Any, now: int | None = None) -> Invite:
-    """The invite in a ``conduit://link/`` URL. Raises LinkError("bad_invite")
-    for anything else, and, given ``now``, for one that says it lasts longer
-    than invites do."""
-    refused = LinkError("bad_invite", "That isn't a Conduit link invite")
-    if not isinstance(url, str):
-        raise refused
-    url = url.strip()
-    if len(url) > 2048 or not url.startswith(URL_PREFIX):
-        raise refused
-    try:
-        fields = json.loads(sealing.unb64u(url[len(URL_PREFIX) :], LinkError))
-    except (LinkError, ValueError, RecursionError):  # bytes that aren't UTF-8 included
-        raise refused from None
-    if (
-        not isinstance(fields, dict)
-        or set(fields) != _INVITE_FIELDS
-        or type(fields["v"]) is not int
-        or fields["v"] != VERSION
-    ):
-        raise refused
-    name, sign, seal = (
-        _checked_name(fields["name"]),
-        _public_key(fields["sign"]),
-        _public_key(fields["seal"]),
-    )
-    mailbox = _canonical_mailbox(fields["mailbox"])
-    invite_id, token, expires_at = fields["invite"], fields["token"], fields["exp"]
-    if (
-        name is None
-        or sign is None
-        or seal is None
-        or mailbox is None
-        or not _is_id(invite_id)
-        or not _is_token(token)
-        or not _whole(expires_at)
-    ):
-        raise refused
-    if now is not None and expires_at > now + LONGEST_INVITE_S:
-        raise LinkError(
-            "bad_invite",
-            "That invite says it lasts longer than invites do; the clock where it was "
-            "made may be wrong",
-        )
-    return Invite(
-        name=name,
-        sign=sign,
-        seal=seal,
-        mailbox=mailbox,
-        id=invite_id,
-        token=token,
-        expires_at=expires_at,
-    )
 
 
 class Links:
@@ -1464,6 +1399,7 @@ class LinkLoop:
 
 
 _loops: dict[str, LinkLoop] = {}
+
 _loops_lock = threading.Lock()
 
 
@@ -1530,108 +1466,6 @@ def lease_held(root: Any) -> bool:
     return False
 
 
-def _has_work(state: dict[str, Any]) -> bool:
-    return bool(state["invites"] or state["links"] or state["outbox"] or state["cleanup"])
-
-
-def _forget(state: dict[str, Any], link_id: str, now: int) -> None:
-    """Drops a Link here, and its sender at this installation's inbox with
-    whatever it left there."""
-    state["links"].pop(link_id, None)
-    state["outbox"] = [
-        item
-        for item in state["outbox"]
-        if not (item["kind"] in (ACCEPT, CONFIRM) and item["link"] == link_id)
-    ]
-    _clean_up(state, _link_sender(link_id), now)
-
-
-def _clean_up(state: dict[str, Any], sender: str, now: int) -> None:
-    if all(item["sender"] != sender for item in state["cleanup"]):
-        state["cleanup"].append({"sender": sender, "until": now + HOLD_S})
-
-
-def _outgoing(
-    kind: str, link_id: str, link: dict[str, Any], body: dict[str, Any], now: int
-) -> dict[str, Any]:
-    # Everything the envelope needs, so it can go after the Link is gone.
-    return {
-        "id": f"{kind.split('.')[-1]}.{link_id}",
-        "kind": kind,
-        "link": link_id,
-        "mailbox": link["mailbox"],
-        "inbox": link["inbox"],
-        "sign": link["sign"],
-        "seal": link["seal"],
-        "token": link["send_token"],
-        "body": body,
-        "until": now + HOLD_S,
-    }
-
-
-def _knows(state: dict[str, Any], mailbox: room_mailbox.Mailbox) -> bool:
-    known = state["mailbox"]
-    return known.get("url") == mailbox.url and known.get("inbox") == mailbox.identity.inbox
-
-
-def _senders(state: dict[str, Any], now: int) -> list[tuple[str, str]]:
-    senders = [
-        (_link_sender(link_id), link["my_token"]) for link_id, link in state["links"].items()
-    ]
-    senders += [
-        (_invite_sender(invite_id), invite["token"])
-        for invite_id, invite in state["invites"].items()
-        if invite["expires_at"] > now
-    ]
-    return senders
-
-
-def _shown(link_id: str, link: dict[str, Any], now: int) -> dict[str, Any]:
-    peer = link.get("peer") if isinstance(link.get("peer"), dict) else None
-    return {
-        "id": link_id,
-        "name": link["name"],
-        "status": _status(link, now),
-        "words": _words(_key_of(link, "sign"), _key_of(link, "seal")),
-        "created_at": link["created_at"],
-        "plugin": peer["plugin"] if peer else None,
-        "kinds": list(peer["kinds"]) if peer else None,
-        "behind": _behind(link, now),
-        "own": link.get("own") is True,
-        "their_own": _their_own(link),
-        "own_link": _is_own(link),
-    }
-
-
-def _behind(link: dict[str, Any], now: int) -> str | None:
-    """Whose plugin to update for this Link to carry everything: ``theirs``
-    when the other side takes fewer kinds than this side said it takes (or
-    never said, before plugin 0.167.4), ``yours`` when it sent a kind this side
-    doesn't take, None when they match or the Link isn't linked yet. It reads
-    what the store keeps, so any process answers it, not only the one whose
-    loop registered the handlers."""
-    if link["status"] != "linked":
-        return None
-    hello = link.get("hello")
-    mine = (
-        set(hello[1])
-        if isinstance(hello, list) and len(hello) == 2 and isinstance(hello[1], list)
-        else None
-    )
-    unheard = link.get("unheard")
-    if (
-        isinstance(unheard, dict)
-        and (mine is None or unheard.get("kind") not in mine)
-        and now - int(unheard.get("at") or 0) < UNHEARD_S
-    ):
-        return "yours"
-    peer = link.get("peer")
-    if not isinstance(peer, dict):
-        # Its hello goes on the first pass after the Link is made: give it a few minutes.
-        return "theirs" if now - link["created_at"] > 600 else None
-    return "theirs" if mine is not None and mine - set(peer["kinds"]) else None
-
-
 def _hello_body() -> dict[str, Any]:
     from ..notifications import events
 
@@ -1640,197 +1474,6 @@ def _hello_body() -> dict[str, Any]:
         "plugin": events.PLUGIN_VERSION,
         "kinds": sorted({*HANDLERS, OWN})[:MAX_HELLO_KINDS],
     }
-
-
-def _peer_from(body: Any) -> dict[str, Any] | None:
-    """What a link.hello says, or None for one that isn't."""
-    if (
-        not isinstance(body, dict)
-        or set(body) != {"v", "plugin", "kinds"}
-        or type(body["v"]) is not int
-    ):
-        return None
-    plugin, kinds = body["plugin"], body["kinds"]
-    if (
-        not isinstance(plugin, str)
-        or not _PLUGIN.match(plugin)
-        or not isinstance(kinds, list)
-        or len(kinds) > MAX_HELLO_KINDS
-        or not all(isinstance(kind, str) and room_envelope.KIND.match(kind) for kind in kinds)
-    ):
-        return None
-    return {"plugin": plugin, "kinds": sorted(set(kinds))}
-
-
-def _own_from(body: Any) -> dict[str, Any] | None:
-    """What a link.own says, or None for one that isn't."""
-    if (
-        not isinstance(body, dict)
-        or set(body) != {"v", "own", "seq"}
-        or type(body["v"]) is not int
-        or type(body["own"]) is not bool
-        or type(body["seq"]) is not int
-        or body["seq"] < 1
-    ):
-        return None
-    return {"own": body["own"], "seq": body["seq"]}
-
-
-def _queue_own(state: dict[str, Any], link_id: str, link: dict[str, Any], now: int) -> None:
-    """Queues what this side says of the Link being its owner's own, in place of one still waiting."""
-    state["outbox"] = [
-        item for item in state["outbox"] if not (item["kind"] == OWN and item["link"] == link_id)
-    ]
-    seq = int(link.get("own_seq") or 0)
-    item = _outgoing(
-        OWN, link_id, link, {"v": VERSION, "own": link.get("own") is True, "seq": seq}, now
-    )
-    item["id"] = f"own.{link_id}.{seq}.{now}"
-    state["outbox"].append(item)
-
-
-def _resend_own(state: dict[str, Any], link_id: str, link: dict[str, Any], now: int) -> None:
-    """Says this side's mark again under a fresh seq: the other side takes only a
-    later seq, and after an older links.json comes back the seq here may be
-    behind the one it already holds (it says the same mark, so a fresh seq
-    can't reorder anything)."""
-    link["own_seq"] = _next_own_seq(link, now)
-    _queue_own(state, link_id, link, now)
-
-
-def _next_own_seq(link: dict[str, Any], now: int) -> int:
-    """The seq for this side's next link.own: past the last one and past the
-    clock's second, so a links.json restored from a backup gets ahead of what
-    the other side already holds, even a seq it took this same second. A seq
-    that isn't a positive int (a hand-edited file) counts as none."""
-    last = link.get("own_seq")
-    last = last if type(last) is int and last > 0 else 0
-    return max(last, int(now)) + 1
-
-
-def _their_own(link: dict[str, Any]) -> bool:
-    peer_own = link.get("peer_own")
-    return isinstance(peer_own, dict) and peer_own.get("own") is True
-
-
-def _is_own(link: dict[str, Any]) -> bool:
-    """Whether both sides marked this Link as their owner's own Hermes."""
-    return (
-        link.get("status") == "linked"
-        and not link.get("leaving")
-        and link.get("own") is True
-        and _their_own(link)
-    )
-
-
-def own_links(root: Any) -> frozenset[str]:
-    """The Links both sides marked as their owner's own Hermes. A links.json
-    that can't be read has none: the owner's room rules hold rather than lapse."""
-    try:
-        state = _Store(Path(root)).read()
-    except Exception:
-        logger.debug("conduit_push: couldn't read links.json for own Links", exc_info=True)
-        return frozenset()
-    return frozenset(
-        link_id
-        for link_id, link in state.get("links", {}).items()
-        if isinstance(link, dict) and _is_own(link)
-    )
-
-
-def _words(sign: bytes, seal: bytes) -> list[str]:
-    try:
-        return list(room_identity.fingerprint_words(sign, seal))
-    except room_identity.IdentityError as exc:  # the plugin's word list is missing or changed
-        raise _link_error(exc) from None
-
-
-def _status(link: dict[str, Any], now: int) -> str:
-    if link["status"] == "linked":
-        return "linked"
-    return "unanswered" if now - link["created_at"] > UNANSWERED_S else "waiting"
-
-
-def _linked_with(state: dict[str, Any], sign: bytes, now: int) -> str | None:
-    for link_id, link in state["links"].items():
-        if (
-            _key_of(link, "sign") == sign
-            and _status(link, now) != "unanswered"
-            and not link.get("leaving")
-        ):
-            return link_id
-    return None
-
-
-def _accept_went(state: dict[str, Any], link_id: str) -> bool:
-    """Whether a waiting Link's accept may have reached the inviter: tried
-    without an answer, or gone from the outbox, sent."""
-    item = next((item for item in state["outbox"] if item["id"] == f"accept.{link_id}"), None)
-    return item is None or bool(item.get("tried"))
-
-
-def _accept_fields(body: dict) -> dict[str, Any] | None:
-    if set(body) != _ACCEPT_FIELDS:
-        return None
-    name, sign, seal = (
-        _checked_name(body["name"]),
-        _public_key(body["sign"]),
-        _public_key(body["seal"]),
-    )
-    if (
-        name is None
-        or sign is None
-        or seal is None
-        or not _is_token(body["token"])
-        or not _is_id(body["invite"])
-        or not _is_token(body["invite_token"])
-        or not isinstance(body["mailbox"], str)
-    ):
-        return None
-    return {
-        "name": name,
-        "sign": sign,
-        "seal": seal,
-        "token": body["token"],
-        "invite": body["invite"],
-        "invite_token": body["invite_token"],
-        "mailbox": body["mailbox"],
-    }
-
-
-def _canonical_mailbox(value: Any) -> str | None:
-    try:
-        url = room_mailbox.base_url(value)
-    except room_mailbox.MailboxError:
-        return None
-    return url if url == value else None
-
-
-def _peer_mailbox(value: Any, mine: str) -> str | None:
-    """The other side's mailbox URL, when this Hermes may call it, so nobody
-    can point it at a service of this computer's or its network's: http
-    (only ever on this host) while this Hermes' own is too (tests, a mailbox
-    beside Hermes), and one on this computer or a private network only when
-    it's this Hermes' own."""
-    url = _canonical_mailbox(value)
-    if url is None:
-        return None
-    if url.startswith("http://"):
-        return url if mine.startswith("http://") else None
-    return None if url != mine and _private_host(url) else url
-
-
-def _private_host(url: str) -> bool:
-    """Whether a mailbox URL's host is this computer or on a private network:
-    a name only when it's localhost, since what other names resolve to isn't
-    known until they're called."""
-    host = urllib.parse.urlsplit(url).hostname or ""
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return False
 
 
 def _refused(exc: room_mailbox.MailboxError) -> bool:
@@ -1858,61 +1501,6 @@ def _mailbox_refused() -> LinkError:
         "That invite names a mailbox on someone's own computer or network, which this "
         "Hermes doesn't call for an invite",
     )
-
-
-def _key_of(entry: dict[str, Any], name: str) -> bytes:
-    return sealing.unb64u(entry[name], LinkError)
-
-
-def _checked_name(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    name = value.strip()
-    return name if 1 <= len(name) <= NAME_MAX and name.isprintable() else None
-
-
-def _name(value: Any) -> str:
-    name = _checked_name(value)
-    if name is None:
-        raise LinkError("bad_name", f"A name is 1 to {NAME_MAX} characters, on one line")
-    return name
-
-
-def _is_id(value: Any) -> bool:
-    return isinstance(value, str) and bool(_ID.match(value))
-
-
-def _is_token(value: Any) -> bool:
-    return isinstance(value, str) and bool(room_mailbox.SEND_TOKEN.match(value))
-
-
-def _whole(value: Any) -> bool:
-    return type(value) is int and value >= 0
-
-
-def _new_id(size: int) -> str:
-    return sealing.b64u(secrets.token_bytes(size))
-
-
-def _invite_sender(invite_id: str) -> str:
-    return f"i-{invite_id}"
-
-
-def _link_sender(link_id: str) -> str:
-    return f"l-{link_id}"
-
-
-def _accepted(state: dict[str, Any], invite: Invite, now: int) -> str | None:
-    """The Link this Hermes made accepting ``invite``, while it waits."""
-    for link_id, link in state["links"].items():
-        if (
-            link["role"] == "acceptor"
-            and link.get("invite") == invite.id
-            and _key_of(link, "sign") == invite.sign
-            and _status(link, now) == "waiting"
-        ):
-            return link_id
-    return None
 
 
 def _invite_used() -> LinkError:
@@ -1955,48 +1543,3 @@ def _places_held(state: dict[str, Any]) -> int:
     # finds room: one that ran out is kept until the loop has read what came
     # for it in time.
     return len(state["links"]) + len(state["invites"])
-
-
-def _link_error(exc: Exception) -> LinkError:
-    if isinstance(exc, LinkError):
-        return exc
-    if isinstance(exc, room_mailbox.MailboxError):
-        return LinkError(exc.code, str(exc), 503 if exc.retryable else 502)
-    if isinstance(exc, room_envelope.EnvelopeError):
-        return LinkError(exc.code, str(exc), exc.status)
-    if isinstance(exc, room_identity.IdentityError):
-        return LinkError(exc.code, str(exc), 503)
-    if isinstance(exc, OSError):
-        # The send lock, which a long pass held past the wait for it, or the
-        # store; its text can name this host's paths.
-        return LinkError(
-            "busy", "This Hermes was busy with the rooms mailbox; try again in a minute", 503
-        )
-    raise exc
-
-
-def _try_lock(handle: Any) -> bool:
-    if fcntl is not None:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-        return True
-    if msvcrt is not None:
-        try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)  # ty: ignore[missing-attribute]
-        except OSError:
-            return False
-    return True
-
-
-def _unlock(handle: Any) -> None:
-    try:
-        if fcntl is not None:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)  # ty: ignore[missing-attribute]
-    except OSError:
-        pass
