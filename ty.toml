@@ -8,6 +8,7 @@ include = [
     "conduit/chats",
     "conduit/integration",
     "conduit/notifications",
+    "conduit/rooms",
     "dev/test_lanes.py",
     "tests/test_integration_paths.py",
 ]

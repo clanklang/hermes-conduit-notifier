@@ -42,7 +42,7 @@ def _room_choices() -> Any:
     global _room_choices_module
     with core._calls_store_lock:
         if _room_choices_module is None:
-            path = os.path.join(core._plugin_root(), "room_choices.py")
+            path = os.path.join(core._plugin_root(), "conduit", "rooms", "room_choices.py")
             name = "conduit_push_dashboard_room_choices"
             spec = importlib.util.spec_from_file_location(name, path)
             if spec is None or spec.loader is None:
