@@ -34,8 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from ... import room_rules  # ty: ignore[import-not-found]
-from . import room_bridge, room_choices, room_files_link, room_links
+from . import room_bridge, room_choices, room_files_link, room_links, room_rules
 
 logger = logging.getLogger(__name__)
 
