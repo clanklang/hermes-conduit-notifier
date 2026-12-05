@@ -67,6 +67,7 @@ def test_room_shim_uses_packaged_module() -> None:
         "work_coord",
         "work_models",
         "work_store",
+        "work_tool",
         "work_trees",
         "work_watch",
         "workspace_files",
