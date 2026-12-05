@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
@@ -14,6 +15,8 @@ from typing import Any, TypeGuard
 
 from ... import sealing  # ty: ignore[import-not-found]
 from . import room_identity
+
+logger = logging.getLogger(f"{__package__}.room_links")
 
 DIRECTORY = room_identity.DIRECTORY
 
