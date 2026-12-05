@@ -3556,7 +3556,7 @@ def test_settled_work_from_a_while_ago_isnt_a_lookalike(on, hermes, monkeypatch)
     start("Login page slow")
     on.update("W1", status="done")
     assert start("Slow login page")["error"] == "similar_work"  # just finished: offered
-    monkeypatch.setattr(work, "LOOKALIKE_RECENT_S", -60.0)
+    monkeypatch.setattr(work.related_work, "LOOKALIKE_RECENT_S", -60.0)
     # Settled a while ago: its title alone doesn't draw a new task into it.
     assert start("Slow login page", "Measure how long the page takes on a phone.")["ok"]
 
@@ -3580,9 +3580,9 @@ def test_a_new_task_is_held_against_what_open_work_covers(on, hermes, monkeypatc
     assert hermes.created == 3
     # Work that finished hours ago still takes its follow-up, by its files; a day later it doesn't.
     on.update("W1", status="done")
-    monkeypatch.setattr(work, "LOOKALIKE_RECENT_S", -60.0)
+    monkeypatch.setattr(work.related_work, "LOOKALIKE_RECENT_S", -60.0)
     assert start("Callback types", "Add type hints to auth/callback.py.")["similar"][0]["ref"] == "W1"
-    monkeypatch.setattr(work, "RELATED_RECENT_S", -60.0)
+    monkeypatch.setattr(work.related_work, "RELATED_RECENT_S", -60.0)
     for ref in ("W1", "W2", "W3"):
         on.update(ref, status="done")
     assert start("Callback types", "Add type hints to auth/callback.py.")["ok"]
