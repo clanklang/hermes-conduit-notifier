@@ -21,7 +21,7 @@ from test_turn_end_pushes import ROOT, _load, plugin
 
 store_mod = importlib.import_module("conduit_push.work_store")
 broker_mod = importlib.import_module("conduit_push.work_broker")
-work = _load("conduit_push.work_tool", ROOT / "work_tool.py")
+work = importlib.import_module("conduit_push.work_tool")
 titles = sys.modules["conduit_push.session_titles"]
 real_home = work._home
 
@@ -5028,10 +5028,10 @@ def test_every_copy_of_the_plugin_sees_the_shutdown(on, hermes, monkeypatch):
     hermes_stops_turns(monkeypatch, lambda: None)
     start()
     work.turn_started(WORKER_1)  # this copy wraps the stopper
-    spec = importlib.util.spec_from_file_location("conduit_push_other.work_tool", Path(work.__file__),
-                                                  submodule_search_locations=None)
+    spec = importlib.util.spec_from_file_location(
+        f"{work.__package__}.work_tool_other", Path(work.__file__)
+    )
     other = importlib.util.module_from_spec(spec)
-    other.__package__ = work.__package__
     monkeypatch.setitem(sys.modules, spec.name, other)
     spec.loader.exec_module(other)  # another profile's copy, with its own flag
     other._watch_shutdown()  # already wrapped: the first copy's wrapper stays
@@ -7122,8 +7122,8 @@ def test_a_room_reply_is_mended_and_then_scrubbed(on, hermes, monkeypatch):
 # Work from a group room (room_work; Eric 2026-11-07) -------------------------------
 
 ROOM_CHAT = "20261107_room_furina"
-room_rules = sys.modules["conduit_push.room_rules"]
-room_work = sys.modules["conduit_push.room_work"]
+room_rules = importlib.import_module("conduit_push.conduit.rooms.room_rules")
+room_work = importlib.import_module("conduit_push.conduit.rooms.room_work")
 
 
 @pytest.fixture
@@ -7388,8 +7388,8 @@ def test_a_room_line_is_kept_until_the_bot_chats_line_is(on, hermes, room, monke
 
 # Run work in Linked Rooms (Eric 2026-11-07) ---------------------------------------------------------
 
-present_mod = sys.modules["conduit_push.present_store"]
-room_asks_mod = sys.modules["conduit_push.room_asks"]
+present_mod = importlib.import_module("conduit_push.present_store")
+room_asks_mod = importlib.import_module("conduit_push.room_asks")
 PHONE = {"installation_id": "A1B2C3D4-0000-0000-0000-000000000001", "features": ["room-asks", "room-work"]}
 
 

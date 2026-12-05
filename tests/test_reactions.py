@@ -167,9 +167,8 @@ def test_the_tool_registers_and_rooms_never_get_it():
 
 
 def test_a_strict_bot_chat_can_still_react():
-    work_tool_source = (ROOT / "work_tool.py").read_text()
-    shows = work_tool_source[work_tool_source.index("SHOWS_OR_ASKS = "):].splitlines()[0]
-    assert '"conduit_react"' in shows
+    work = importlib.import_module("conduit_push.work_tool")
+    assert "conduit_react" in work.STRICT
 
 
 def test_an_older_hermes_without_the_display_fields_still_gets_the_tool():
