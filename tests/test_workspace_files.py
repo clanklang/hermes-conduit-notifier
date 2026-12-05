@@ -2,6 +2,7 @@ import base64
 import importlib.util
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -19,13 +20,13 @@ if "hermes_constants" not in sys.modules:
     _hermes_constants.get_hermes_home = lambda: pathlib.Path(os.environ["CONDUIT_TESTS_NO_HOME"])
     sys.modules["hermes_constants"] = _hermes_constants
 
-_spec = importlib.util.spec_from_file_location("conduit_workspace_files_test", ROOT / "workspace_files.py")
-wf = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(wf)
-
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_workspace", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(_api_spec)
 _api_spec.loader.exec_module(api)
+wf = api.core._plugin_package_module("workspace_files")
+local = api.core._plugin_package_module("conduit.work.local_workspace")
+writes = api.core._plugin_package_module("conduit.work.local_writes")
+remote = api.core._plugin_package_module("conduit.work.ssh_workspace")
 
 
 @pytest.fixture
@@ -291,7 +292,7 @@ def _umask():
 
 
 def test_a_name_search_cut_short_says_so(tree, monkeypatch):
-    monkeypatch.setattr(wf, "SEARCH_MAX_RESULTS", 2)
+    monkeypatch.setattr(local, "SEARCH_MAX_RESULTS", 2)
     for number in range(4):
         (tree / f"match{number}.log").write_text("")
     found = wf.LocalWorkspace().search(str(tree), "match", contents=False)
@@ -556,7 +557,7 @@ def test_ssh_new_files_never_replace_one_that_appears_meanwhile(tree):
 
 
 def test_ssh_stops_listing_a_huge_folder_at_the_cap(tree, monkeypatch):
-    monkeypatch.setattr(wf, "MAX_ENTRIES", 3)
+    monkeypatch.setattr(remote, "MAX_ENTRIES", 3)
     for index in range(10):
         (tree / f"f{index}.txt").write_text("x")
     root = str(tree.resolve())
@@ -566,7 +567,7 @@ def test_ssh_stops_listing_a_huge_folder_at_the_cap(tree, monkeypatch):
 
 def test_search_never_reads_through_a_link(tree):
     (tree / "docs" / "swapped.md").symlink_to(tree.parent / "outside.txt")
-    assert wf._search_file(str(tree / "docs" / "swapped.md"), "grouping") == []
+    assert local._search_file(str(tree / "docs" / "swapped.md"), "grouping") == []
 
 
 def test_ssh_name_search_leaves_out_a_link_to_a_secret(tree):
@@ -576,7 +577,7 @@ def test_ssh_name_search_leaves_out_a_link_to_a_secret(tree):
 
 
 def test_ssh_duplicate_finds_a_free_name_past_the_listing_cap(tree, monkeypatch):
-    monkeypatch.setattr(wf, "MAX_ENTRIES", 1)
+    monkeypatch.setattr(remote, "MAX_ENTRIES", 1)
     (tree / "notes copy.txt").write_text("taken")
     copy = ssh(tree).duplicate(str(tree.resolve()), str(tree / "notes.txt"))["entry"]["name"]
     assert copy == "notes copy 2.txt" and (tree / "notes copy.txt").read_text() == "taken"
@@ -612,7 +613,7 @@ def test_an_upload_over_a_script_keeps_its_mode(tree):
 
 
 def test_ssh_name_search_is_cut_only_past_the_cap(tree, monkeypatch):
-    monkeypatch.setattr(wf, "SEARCH_MAX_RESULTS", 2)
+    monkeypatch.setattr(remote, "SEARCH_MAX_RESULTS", 2)
     (tree / "a-hit.txt").write_text("x")
     (tree / "b-hit.txt").write_text("x")
     root = str(tree.resolve())
@@ -644,7 +645,7 @@ def test_a_link_out_of_the_root_isnt_moved_on_either_backend(tree):
 
 def test_a_move_across_disks_keeps_links_and_never_moves_into_a_folder(tree, monkeypatch):
     (tree / "link.txt").symlink_to(tree / "notes.txt")
-    real_rename = wf._rename_no_replace
+    real_rename = writes._rename_no_replace
     calls = []
 
     def across(source, target):
@@ -653,13 +654,13 @@ def test_a_move_across_disks_keeps_links_and_never_moves_into_a_folder(tree, mon
             raise OSError(18, "Invalid cross-device link")
         return real_rename(source, target)
 
-    monkeypatch.setattr(wf, "_rename_no_replace", across)
+    monkeypatch.setattr(writes, "_rename_no_replace", across)
     ws().move(str(tree), str(tree / "link.txt"), str(tree / "docs"), "moved.txt")
     assert os.path.islink(tree / "docs" / "moved.txt")
     calls.clear()
     (tree / "docs" / "taken").mkdir()
     real_lexists = os.path.lexists
-    monkeypatch.setattr(wf.os.path, "lexists", lambda p: False if p.endswith("taken") else real_lexists(p))
+    monkeypatch.setattr(os.path, "lexists", lambda p: False if p.endswith("taken") else real_lexists(p))
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().move(str(tree), str(tree / "notes.txt"), str(tree / "docs"), "taken")
     assert exc.value.status == 409 and (tree / "notes.txt").is_file() and os.listdir(tree / "docs" / "taken") == []
@@ -667,7 +668,7 @@ def test_a_move_across_disks_keeps_links_and_never_moves_into_a_folder(tree, mon
 
 def test_a_move_across_disks_copies_a_link_as_a_link_and_leaves_nothing_behind(tree, monkeypatch):
     (tree / "link.txt").symlink_to(tree / "notes.txt")
-    real_rename, real_no_replace = os.rename, wf._rename_no_replace
+    real_rename, real_no_replace = os.rename, writes._rename_no_replace
     first = []
 
     def no_replace(source, target):
@@ -681,13 +682,13 @@ def test_a_move_across_disks_copies_a_link_as_a_link_and_leaves_nothing_behind(t
             raise OSError(18, "Invalid cross-device link")
         return real_rename(source, target)
 
-    monkeypatch.setattr(wf, "_rename_no_replace", no_replace)
+    monkeypatch.setattr(writes, "_rename_no_replace", no_replace)
     monkeypatch.setattr(os, "rename", rename)
     ws().move(str(tree), str(tree / "link.txt"), str(tree / "docs"), "moved.txt")
     assert os.path.islink(tree / "docs" / "moved.txt") and not os.path.lexists(tree / "link.txt")
     assert (tree / "notes.txt").is_file() and not [n for n in os.listdir(tree / "docs") if n.startswith(".conduit-")]
     first.clear()
-    monkeypatch.setattr(wf, "_rename_no_replace", lambda source, target: (
+    monkeypatch.setattr(writes, "_rename_no_replace", lambda source, target: (
         first.append(target), (_ for _ in ()).throw(OSError(18, "x") if len(first) == 1 else PermissionError(13, "no"))))
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().move(str(tree), str(tree / "notes.txt"), str(tree / "docs"), "kept.txt")
@@ -698,7 +699,7 @@ def test_a_move_across_disks_copies_a_link_as_a_link_and_leaves_nothing_behind(t
 def test_a_move_across_disks_that_copies_only_part_says_where_the_part_is(tree, monkeypatch):
     (tree / "docs" / "part").mkdir()
     (tree / "docs" / "part" / "a.txt").write_text("a")
-    monkeypatch.setattr(wf, "_rename_no_replace", lambda source, target: (_ for _ in ()).throw(OSError(18, "x")))
+    monkeypatch.setattr(writes, "_rename_no_replace", lambda source, target: (_ for _ in ()).throw(OSError(18, "x")))
 
     def half(source, target):
         os.mkdir(target)
@@ -711,7 +712,7 @@ def test_a_move_across_disks_that_copies_only_part_says_where_the_part_is(tree, 
     left = [n for n in os.listdir(tree) if n.startswith(".conduit-")]
     assert exc.value.status == 500 and left and left[0] in str(exc.value)
     assert (tree / "docs" / "part" / "a.txt").is_file()
-    wf.shutil.rmtree(tree / left[0])
+    shutil.rmtree(tree / left[0])
 
     def none(source, target):
         os.mkdir(target)
@@ -933,7 +934,7 @@ def test_a_hermes_from_before_the_files_policy_or_with_no_locked_folder_has_no_l
 def test_a_save_refuses_an_edit_that_landed_while_it_was_writing(tree, monkeypatch):
     target = tree / "notes.txt"
     read_at = target.stat().st_mtime
-    write_temp = wf._write_temp
+    write_temp = writes._write_temp
 
     def edited_meanwhile(folder, data):
         temp = write_temp(folder, data)
@@ -941,7 +942,7 @@ def test_a_save_refuses_an_edit_that_landed_while_it_was_writing(tree, monkeypat
         os.utime(target, (read_at, read_at))  # even with the date it had
         return temp
 
-    monkeypatch.setattr(wf, "_write_temp", edited_meanwhile)
+    monkeypatch.setattr(writes, "_write_temp", edited_meanwhile)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().save(str(tree), str(target), "mine\n", read_at)
     assert exc.value.status == 409 and target.read_text() == "the agent's edit\n"
@@ -949,7 +950,7 @@ def test_a_save_refuses_an_edit_that_landed_while_it_was_writing(tree, monkeypat
 
 
 def test_a_copy_never_lands_on_a_file_that_appeared_meanwhile(tree, monkeypatch):
-    copy2 = wf.shutil.copy2
+    copy2 = shutil.copy2
 
     def taken_meanwhile(source, target, **kwargs):
         (tree / "notes copy.txt").write_text("someone else's\n")
@@ -979,7 +980,7 @@ def test_a_change_that_outlasts_its_wait_says_it_may_still_finish(tree, client, 
 
 
 def test_a_folder_copy_that_fails_or_finds_its_name_taken_removes_nothing_it_didnt_make(tree, monkeypatch):
-    copytree = wf.shutil.copytree
+    copytree = shutil.copytree
 
     def taken_meanwhile(source, target, **kwargs):
         (tree / "docs copy").mkdir()
@@ -1067,7 +1068,7 @@ def test_an_ssh_copy_of_a_name_with_a_line_break_lands(tree):
 def test_a_save_refuses_an_edit_of_the_same_length_with_its_old_date_put_back(tree, monkeypatch):
     target = tree / "notes.txt"
     before = target.stat()
-    write_temp = wf._write_temp
+    write_temp = writes._write_temp
 
     def edited_meanwhile(folder, data):
         temp = write_temp(folder, data)
@@ -1077,7 +1078,7 @@ def test_a_save_refuses_an_edit_of_the_same_length_with_its_old_date_put_back(tr
         os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
         return temp
 
-    monkeypatch.setattr(wf, "_write_temp", edited_meanwhile)
+    monkeypatch.setattr(writes, "_write_temp", edited_meanwhile)
     with pytest.raises(wf.WorkspaceError) as exc:
         ws().save(str(tree), str(target), "mine\n", before.st_mtime)
     assert exc.value.status == 409 and target.read_text() == "edited here!\n"

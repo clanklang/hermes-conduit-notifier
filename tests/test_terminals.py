@@ -33,8 +33,8 @@ def _load(name, path):
 
 
 th = _load("conduit_terminal_host_test", ROOT / "terminal_host.py")
-wf = _load("conduit_workspace_files_terminal_test", ROOT / "workspace_files.py")
 api = _load("conduit_plugin_api_terminals", ROOT / "dashboard" / "plugin_api.py")
+wf = api.core._plugin_package_module("workspace_files")
 
 SH = ["/bin/sh"]
 
