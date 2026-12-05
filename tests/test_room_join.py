@@ -20,7 +20,7 @@ import types
 import pytest
 
 from test_room_bridge_member import NOW, ROOT, FakeHermes as ApiServer, _load, bridge
-from test_room_setup import KEY, FakeHermes as SetupHermes, _apply
+from test_room_setup import KEY, FakeHermes as SetupHermes, _apply, setup_plan
 
 setups = sys.modules["conduit_push.conduit.rooms.room_setup"]
 
@@ -117,7 +117,7 @@ def laifu(tmp_path, monkeypatch):
     (root / "profiles" / "work").mkdir(parents=True)
     (root / "profiles" / "work" / "config.yaml").write_text("model: {}\n")
     setup = SetupHermes(root)
-    monkeypatch.setattr(setups, "_answers", lambda host, port: False)
+    monkeypatch.setattr(setup_plan, "_answers", lambda host, port: False)
     monkeypatch.delenv("HERMES_YOLO_MODE", raising=False)
     (root / ".env").write_text(f"API_SERVER_KEY={KEY}\n", encoding="utf-8")
     setup.serve()
