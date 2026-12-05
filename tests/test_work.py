@@ -5032,6 +5032,7 @@ def test_every_copy_of_the_plugin_sees_the_shutdown(on, hermes, monkeypatch):
                                                   submodule_search_locations=None)
     other = importlib.util.module_from_spec(spec)
     other.__package__ = work.__package__
+    monkeypatch.setitem(sys.modules, spec.name, other)
     spec.loader.exec_module(other)  # another profile's copy, with its own flag
     other._watch_shutdown()  # already wrapped: the first copy's wrapper stays
     sys.modules["tui_gateway.session_reaper"]._stop_turns_before_exit()
