@@ -64,6 +64,7 @@ def test_room_shim_uses_packaged_module() -> None:
     "name",
     [
         "work_broker",
+        "work_coord",
         "work_models",
         "work_store",
         "work_trees",
