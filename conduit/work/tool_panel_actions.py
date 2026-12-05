@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 from types import ModuleType
@@ -51,7 +50,7 @@ def app_act(
                 "error": "no_such_work",
                 "note": "That isn't one of this bot's workstreams.",
             }
-        if runtime.copy_for(home) is sys.modules[__name__]:
+        if runtime.copy_for(home) is runtime:
             runtime._sweep(
                 home, store
             )  # a run cut off is interrupted, not running, before it's filed
@@ -62,7 +61,7 @@ def app_act(
         return {"ok": False, "error": "unavailable", "note": reason}
     store = work_store.Store(home)
     broker = work_broker.Broker(home)
-    if runtime.copy_for(home) is sys.modules[__name__]:
+    if runtime.copy_for(home) is runtime:
         runtime._sweep(home, store, broker)  # before any action, as the tools do
     work = store.get(ref)
     if work is None or work.kind != "workstream":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 from types import ModuleType
@@ -46,7 +45,7 @@ def app_list(
     if not work_store.exists(home):
         return out
     store = work_store.Store(home)
-    if mode != "off" and runtime.copy_for(home) is sys.modules[__name__]:
+    if mode != "off" and runtime.copy_for(home) is runtime:
         # Only the copy whose hooks see this bot's turns recovers its work,
         # and only while its workstreams are on, as the tools do.
         try:
