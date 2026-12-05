@@ -282,7 +282,7 @@ def _module(name, source):
 
 
 def _load(name="conduit_room_cutoff"):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "room_cutoff.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "rooms" / "room_cutoff.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

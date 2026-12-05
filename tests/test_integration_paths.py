@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import sys
@@ -50,6 +51,13 @@ def test_checkout_paths_point_to_plugin_root() -> None:
     assert paths.dashboard_dir().is_dir()
     assert paths.desktop_dir().is_dir()
     assert paths.skill_path("calling-the-user").is_file()
+
+
+def test_room_shim_uses_packaged_module() -> None:
+    packaged = importlib.import_module("conduit_push.conduit.rooms.room_choices")
+    legacy = importlib.import_module("conduit_push.room_choices")
+
+    assert legacy is packaged
 
 
 def test_manifest_version_reads_yaml_and_rejects_missing(tmp_path: Path) -> None:

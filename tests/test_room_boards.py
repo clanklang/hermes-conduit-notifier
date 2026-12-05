@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = "/api/plugins/conduit_push"
 
-_spec = importlib.util.spec_from_file_location("conduit_push_test_room_boards", ROOT / "room_boards.py")
+_spec = importlib.util.spec_from_file_location("conduit_push_test_room_boards", ROOT / "conduit" / "rooms" / "room_boards.py")
 room_boards = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = room_boards
 _spec.loader.exec_module(room_boards)

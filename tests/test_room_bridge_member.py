@@ -41,7 +41,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 links_module = _load("conduit_push.room_links", ROOT / "room_links.py")
@@ -353,7 +353,7 @@ def test_a_dispatch_names_this_hosts_copy_of_a_room_file_and_its_digest_follows(
     kept = laifu.root / "conduit" / "room-files" / folder / "shot.jpg"
     kept.parent.mkdir(parents=True)
     kept.write_bytes(b"x")
-    files = sys.modules["conduit_push.room_files_link"]
+    files = sys.modules["conduit_push.conduit.rooms.room_files_link"]
     with files.Store(laifu.root).update() as state:
         state.setdefault("kept", {})[f"{folder}/shot.jpg"] = {"link": "link1", "at": 0}
     body, key = dispatch(text=prompt(f"User (user): @file:/root/.hermes/conduit/room-files/{folder}/shot.jpg look"))
@@ -1171,7 +1171,7 @@ def test_a_dispatch_doesnt_name_a_copy_another_home_sent(laifu, hermes):
     kept = laifu.root / "conduit" / "room-files" / folder / "shot.jpg"
     kept.parent.mkdir(parents=True)
     kept.write_bytes(b"x")
-    files = sys.modules["conduit_push.room_files_link"]
+    files = sys.modules["conduit_push.conduit.rooms.room_files_link"]
     with files.Store(laifu.root).update() as state:
         state.setdefault("kept", {})[f"{folder}/shot.jpg"] = {"link": "link7", "at": 0}
     home = f"/root/.hermes/conduit/room-files/{folder}/shot.jpg"

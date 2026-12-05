@@ -62,7 +62,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 room_choices = _load("conduit_push.room_choices", ROOT / "room_choices.py")

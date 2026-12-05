@@ -51,7 +51,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 cleanup = _load("conduit_push.room_cleanup", ROOT / "room_cleanup.py")
@@ -623,7 +623,7 @@ def test_disband_ends_a_room_over_links_on_its_members_hosts(guard, monkeypatch)
     invites = types.ModuleType("conduit_push.room_invites")
     invites.disbanded = lambda root, room_id: told.append((pathlib.Path(root), room_id))
     monkeypatch.setitem(sys.modules, "conduit_push.room_invites", invites)
-    monkeypatch.setattr(sys.modules["conduit_push"], "room_invites", invites, raising=False)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.rooms"], "room_invites", invites, raising=False)
     nahidas = guard.root / "profiles" / "nahida" / "state.db"
     _room(guard.root / "state.db", "with-laifu", [FURINA, LAIFU])
     _room(guard.root / "shared-state.db", "legacy", [FURINA, LAIFU])
@@ -646,7 +646,7 @@ def test_a_room_over_links_whose_hosts_cant_be_told_still_has_its_chats_ended(gu
 
     invites.disbanded = disbanded
     monkeypatch.setitem(sys.modules, "conduit_push.room_invites", invites)
-    monkeypatch.setattr(sys.modules["conduit_push"], "room_invites", invites, raising=False)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.rooms"], "room_invites", invites, raising=False)
     furina = _home(guard, "furina")
     _room(guard.root / "state.db", "with-laifu", [FURINA, LAIFU])
     _room_session(furina, "f-with", "with-laifu")
@@ -1214,7 +1214,7 @@ def _settings(hermes, **values):
 
     (hermes.root / "config.yaml").write_text(
         yaml.safe_dump({"plugins": {"entries": {"conduit_push": {"settings": values}}}}), encoding="utf-8")
-    sys.modules["conduit_push.room_settings"]._clear()
+    sys.modules["conduit_push.conduit.rooms.room_settings"]._clear()
 
 
 def test_a_host_that_keeps_disbanded_rooms_chats_deletes_none(guard, monkeypatch):
@@ -1222,7 +1222,7 @@ def test_a_host_that_keeps_disbanded_rooms_chats_deletes_none(guard, monkeypatch
     invites = types.ModuleType("conduit_push.room_invites")
     invites.disbanded = lambda root, room_id: told.append(room_id)
     monkeypatch.setitem(sys.modules, "conduit_push.room_invites", invites)
-    monkeypatch.setattr(sys.modules["conduit_push"], "room_invites", invites, raising=False)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.rooms"], "room_invites", invites, raising=False)
     furina = _home(guard, "furina")
     _settings(guard, cleanup_disbanded_rooms="off")
     _room(guard.root / "state.db", "conduit-with-laifu", [FURINA, LAIFU])
@@ -1241,7 +1241,7 @@ def test_a_bare_off_in_yaml_keeps_them_too(guard):
     (guard.root / "config.yaml").write_text(
         "plugins:\n  entries:\n    conduit_push:\n      settings:\n        cleanup_disbanded_rooms: off\n",
         encoding="utf-8")
-    sys.modules["conduit_push.room_settings"]._clear()
+    sys.modules["conduit_push.conduit.rooms.room_settings"]._clear()
     _room(guard.root / "state.db", "conduit-mine", [FURINA])
     _room_session(furina, "f-mine", "conduit-mine")
 

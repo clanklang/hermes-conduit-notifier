@@ -3041,7 +3041,7 @@ def test_the_cli_joins_just_me_and_leaves(commands, capsys):
 # --- Your own other Hermes' bots (room_own_bots, multi-instance Rooms 1) ------------------
 
 
-own_bots_module = sys.modules["conduit_push.room_own_bots"]
+own_bots_module = sys.modules["conduit_push.conduit.rooms.room_own_bots"]
 
 
 def _own(rooms, monkeypatch, own=("link1",), kinds=("room.bots", "room.bring")):

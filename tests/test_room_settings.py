@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def settings(monkeypatch):
-    spec = importlib.util.spec_from_file_location("conduit_room_settings_test", ROOT / "room_settings.py")
+    spec = importlib.util.spec_from_file_location("conduit_room_settings_test", ROOT / "conduit" / "rooms" / "room_settings.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     # The file as written, whatever Hermes this runs beside.
