@@ -27,14 +27,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import os
 import secrets
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +58,15 @@ READY_TIMEOUT_S = 120
 # What a copy of the plugin leaves out: the relay and mailbox are not plugin code.
 COPY_IGNORE = shutil.ignore_patterns(".git", ".venv", "node_modules", "relay", "mailbox", "tests", "upstream",
                                      "__pycache__", ".pytest_cache")
+
+
+def _work_store() -> Any:
+    name = "conduit_contract_plugin"
+    if name not in sys.modules:
+        package = types.ModuleType(name)
+        package.__path__ = [str(ROOT)]
+        sys.modules[name] = package
+    return importlib.import_module(f"{name}.work_store")
 
 
 def _free_port() -> int:
