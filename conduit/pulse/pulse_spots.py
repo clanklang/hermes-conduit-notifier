@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from ... import pulse_followup as followup  # ty: ignore[import-not-found]
-from ... import pulse_places as places  # ty: ignore[import-not-found]
+from . import pulse_places as places
 from ... import pulse_store as store  # ty: ignore[import-not-found]
 
 logger = logging.getLogger(__name__)
