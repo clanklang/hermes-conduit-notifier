@@ -1739,7 +1739,7 @@ class Rooms:
     @property
     def notes(self) -> Any:
         if self._notes is None:
-            from ... import room_chats  # ty: ignore[import-not-found]
+            from . import room_chats
 
             self._notes = room_chats.Notes(
                 self.root, profile_home=self.profile_home, clock=self.clock
