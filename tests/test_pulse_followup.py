@@ -1,5 +1,6 @@
 """Pulse follow-ups: Hermes keeps what it promised (pulse_followup)."""
 
+import importlib
 import json
 import re
 import sqlite3
@@ -885,7 +886,7 @@ def test_a_check_lists_what_runs_in_the_background(live, monkeypatch):
 
 
 def test_a_background_check_never_signals_on_windows_or_with_a_corrupt_pid(monkeypatch):
-    evidence = sys.modules["conduit_push.pulse_evidence"]
+    evidence = importlib.import_module("conduit_push.pulse_evidence")
     killed = []
     monkeypatch.setattr(evidence.os, "kill", lambda *args: killed.append(args))
     assert not evidence._alive({"pid": 2 ** 70, "pid_scope": "host"})  # os.kill would raise OverflowError

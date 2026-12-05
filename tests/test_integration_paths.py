@@ -292,6 +292,7 @@ def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
 @pytest.mark.parametrize(
     "name",
     [
+        "pulse",
         "pulse_ahead",
         "pulse_asks",
         "pulse_brief",
@@ -301,6 +302,7 @@ def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
         "pulse_dates",
         "pulse_delivery",
         "pulse_evidence",
+        "pulse_followup",
         "pulse_hermes",
         "pulse_host",
         "pulse_hours",
