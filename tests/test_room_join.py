@@ -22,7 +22,7 @@ import pytest
 from test_room_bridge_member import NOW, ROOT, FakeHermes as ApiServer, _load, bridge
 from test_room_setup import KEY, FakeHermes as SetupHermes, _apply
 
-setups = sys.modules["conduit_push.room_setup"]
+setups = sys.modules["conduit_push.conduit.rooms.room_setup"]
 
 join_module = _load("conduit_push.room_join", ROOT / "room_join.py")
 

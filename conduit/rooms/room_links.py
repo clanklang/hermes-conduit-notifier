@@ -1486,7 +1486,7 @@ def reading(root: Any) -> bool:
 
 def _gateway_runs_rooms(root: Path) -> bool:
     """Whether the gateway's rooms loop runs in another process (room_start's GATEWAY_LOCK)."""
-    from ... import room_start  # ty: ignore[import-not-found]
+    from . import room_start
 
     try:
         return room_start._held_elsewhere(root)

@@ -38,7 +38,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 _load("conduit_push.room_identity", ROOT / "room_identity.py")

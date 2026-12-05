@@ -314,14 +314,14 @@ class Hermes:
 
     def config(self, profile: str) -> Mapping[str, Any]:
         """The profile's config.yaml as Hermes reads it (its managed settings and env references in)."""
-        from ... import room_setup  # ty: ignore[import-not-found]
+        from . import room_setup
 
         load = self._need("hermes_cli.config_effective", "load_user_config_effective")
         with room_setup.profile_scope(profile):
             return load(self._home(profile) / "config.yaml")
 
     def ready(self, profile: str) -> bool:
-        from ... import room_setup  # ty: ignore[import-not-found]
+        from . import room_setup
 
         with room_setup.profile_scope(profile):
             return bool(
@@ -329,7 +329,7 @@ class Hermes:
             )
 
     def policy_digest(self, profile: str) -> str:
-        from ... import room_setup  # ty: ignore[import-not-found]
+        from . import room_setup
 
         with room_setup.profile_scope(profile):
             return self._setup_calls().policy(profile, self._home(profile))["policy_digest"]
@@ -368,7 +368,7 @@ class Hermes:
 
     def _setup_calls(self) -> Any:
         if self._setup is None:
-            from ... import room_setup  # ty: ignore[import-not-found]
+            from . import room_setup
 
             try:
                 self._setup = room_setup.Hermes.load()
@@ -377,7 +377,7 @@ class Hermes:
         return self._setup
 
     def _api_url(self, profile: str) -> str:
-        from ... import room_setup  # ty: ignore[import-not-found]
+        from . import room_setup
 
         return room_setup.local_api_url(self._setup_calls(), self.root, profile)
 

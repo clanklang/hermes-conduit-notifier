@@ -524,7 +524,7 @@ def test_the_disband_guard_cleans_up_after_a_room_hermes_names_by_its_store(monk
 
 
 def test_the_cut_off_guard_reads_routes_from_the_runtimes_store(monkeypatch):
-    cutoff = _fresh("conduit_room_cutoff_store_test", "room_cutoff.py")
+    cutoff = _fresh("conduit_room_cutoff_store_test", "conduit/rooms/room_cutoff.py")
     asked = []
 
     def load_room_links_tolerant(store, *, placement):
