@@ -1,24 +1,13 @@
 import importlib.util
 import json
 import pathlib
-import sys
 
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def _load(name, path):
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-calls_store = _load("conduit_calls_store_test", ROOT / "calls_store.py")
+calls_store = importlib.import_module("conduit_push.conduit.calls.calls_store")
 CallStore = calls_store.CallStore
 
 

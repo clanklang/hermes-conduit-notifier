@@ -45,7 +45,6 @@ from ... import (  # ty: ignore[import-not-found]
     reply_sources,
     turn_surface,
 )
-from ...calls_store import ALERT_DELAY_S, MAX_HOLD_S, CallStore  # ty: ignore[import-not-found]
 
 # Bound at import, so a test that stands in for client still leaves the exit
 # order on the real one.
@@ -55,6 +54,7 @@ from .approval_follow import follow_approval as follow_approval
 from .call_text import call_delivery as call_delivery
 from .call_text import call_event as call_event
 from .call_text import outcome_note as outcome_note
+from .calls_store import ALERT_DELAY_S, MAX_HOLD_S, CallStore
 from .waiting_cards import answer_in_writing as answer_in_writing
 from .waiting_cards import forget_waiting_card as forget_waiting_card
 from .waiting_cards import has_call_answers as has_call_answers

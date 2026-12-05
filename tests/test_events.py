@@ -134,14 +134,11 @@ def test_the_push_and_the_store_cut_a_command_at_the_same_length():
     # A command the notification showed whole is one the store kept whole:
     # otherwise Approve on it is refused, or a command the store keeps loses
     # Approve (hermes-conduit issue 3548).
-    import importlib.util
+    import importlib
 
     from conduit_push import events
 
-    spec = importlib.util.spec_from_file_location("conduit_push_test_events_store", Path(__file__).resolve().parents[1] / "calls_store.py")
-    store = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = store
-    spec.loader.exec_module(store)
+    store = importlib.import_module("conduit_push.conduit.calls.calls_store")
     assert events.MAX_PUSH_COMMAND_CHARS == store.MAX_WAITING_COMMAND_CHARS
 
 

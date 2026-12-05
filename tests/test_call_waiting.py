@@ -4,15 +4,11 @@ with no chat open (calls_store: note_waiting, answer_waiting)."""
 import importlib.util
 import json
 import pathlib
-import sys
 
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("conduit_push_test_call_waiting_store", ROOT / "calls_store.py")
-store_module = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = store_module
-_spec.loader.exec_module(store_module)
+store_module = importlib.import_module("conduit_push.conduit.calls.calls_store")
 CallStore = store_module.CallStore
 map_answer = store_module.map_answer
 is_skip = store_module.is_skip
@@ -58,7 +54,7 @@ def test_an_approval_follower_ends_once_alert_calls_are_off(tmp_path):
 
 
 def test_a_full_list_drops_a_listed_wait_before_one_a_call_may_answer(tmp_path):
-    from calls_store import MAX_WAITING
+    MAX_WAITING = store_module.MAX_WAITING
     calls = CallStore(tmp_path)
     calls.update_settings({"enabled": True, "alerts": True})
     calls.note_waiting("followed", "approval", description="Run it?", command="make")
