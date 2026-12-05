@@ -34,7 +34,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from ... import room_looks, room_posts, room_work_news  # ty: ignore[import-not-found]
 from ..chats import session_titles
 from ..notifications import client
 from ..notifications.events import event_id, push_event
@@ -46,8 +45,11 @@ from . import (
     room_identity,
     room_join,
     room_links,
+    room_looks,
     room_own_bots,
+    room_posts,
     room_start,
+    room_work_news,
 )
 from .room_membership import (
     LABEL_MAX,

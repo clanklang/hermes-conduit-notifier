@@ -22,12 +22,9 @@ from typing import Any
 
 from hermes_constants import get_hermes_home  # ty: ignore[import-not-found]
 
-from ... import (  # ty: ignore[import-not-found]
-    phone_tool,
-    room_asks,
-)
+from ... import phone_tool  # ty: ignore[import-not-found]
 from ...phone_store import PhoneError, PhoneStore, store_for  # ty: ignore[import-not-found]
-from . import room_rules
+from . import room_asks, room_rules
 
 logger = logging.getLogger("hermes.plugins.conduit_push")
 

@@ -38,11 +38,8 @@ from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 
-from ... import (  # ty: ignore[import-not-found]
-    hermes_store,
-    room_posts,
-)
-from . import room_identity, room_links
+from ... import hermes_store  # ty: ignore[import-not-found]
+from . import room_identity, room_links, room_posts
 
 logger = logging.getLogger(__name__)
 
