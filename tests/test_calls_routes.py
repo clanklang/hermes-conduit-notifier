@@ -534,7 +534,8 @@ def test_the_waiting_list_names_the_questions_that_wait_past_their_turn(paired, 
     store.proposal_add([], "Stop W1?")
     answered = store.proposal_add([], "Restart it?", chat="chat-2")
     store.proposal_answer(answered, "approved")
-    monkeypatch.setattr(api.core._plugin_package_module("work_coord"), "_chat_gone", lambda home, chat: False)
+    coord_questions = api.core._plugin_package_module("conduit.work.coord_questions")
+    monkeypatch.setattr(coord_questions, "_chat_gone", lambda home, chat: False)
     questions = _http().get(f"{BASE}/waiting").json()["questions"]
     assert [(item["id"], item["chat"], item["actions"]) for item in questions] == [
         (asked, "chat-1", ["answer", "dismiss"]), ("P2", "", ["approve", "decline", "dismiss"])]
