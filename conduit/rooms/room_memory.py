@@ -1,47 +1,13 @@
-"""Group room turns and Pulse's own turns stay out of the memory provider.
+"""Keep unattributed room turns and Pulse's own turns out of memory.
 
-A gateway-hosted room runs each member's turn on the host of that member's
-owner, in a hidden session of its own (source ``bot_room``, titled
-``Group: <room id>``). The turn's prompt is the room's new messages, written
-by several people and bots, but Hermes hands it to the external memory
-provider with no author, so Honcho, Hindsight and the rest file everyone's
-words in the room as the owner's. Until Hermes tells providers about room
-turns itself, the plugin keeps a room session's memory manager from saving
-anything: the per-turn sync, the session-end extraction and the summary it
-adds before compressing are skipped. Recall still runs, the way MEMORY.md
-still loads: the agent knows its owner in the room, it just doesn't learn
-from what others say there. A host that keeps the plugin to Conduit's rooms
-(room_settings.conduit_rooms_only, notifier #443) leaves other rooms' turns to
-the provider, as Hermes alone would; a room whose id can't be read yet is
-guarded.
-
-Pulse's turns (designs/proactivity.md) are hidden asks the plugin sends into
-the Pulse chat a few times a day, each with tens of thousands of characters of
-context that mostly repeat the last one, and a short delivery check every few
-hours. Hermes treated them as the user's: every one was retained and recalled
-against, and a provider that reprocesses a session's document on each append
-(Hindsight) did so for the whole, ever longer chat (notifier #633: about $2 a
-day on the provider's model). Pulse keeps its own memory, so its turns reach
-no provider: no retain, no recall and no turn tick for one, and the chat's
-session end and pre-compress summary see the user's own turns there with
-Pulse's left out. A Pulse ask is told apart as Pulse's note hook tells it
-(pulse.pre_llm_call): it holds the whole text of an attempt this profile's
-Pulse store sent.
-
-Hermes' own background review (``memory.nudge_interval``: every tenth user
-turn a fork reads the chat and writes MEMORY.md, USER.md and skills) is a
-second way in, past the memory manager. ``review_snapshot`` fences it the
-same way (hermes-conduit#3515): a review a Pulse ask set off, or one in a
-guarded room, doesn't run; any other one reads the chat with Pulse's turns
-left out, so a morning brief's items aren't saved again, reworded, each day.
-A review the user asked for (/refine) still runs, without Pulse's turns.
-review_notices calls it, as it wraps that review already.
+Room agents can still recall their owner's memory. Pulse maintains its own
+memory, so its turns skip both recall and retention. The same rules also
+cover Hermes' background review, which bypasses the memory manager.
 """
 
 from __future__ import annotations
 
 import functools
-import hashlib
 import importlib.util
 import json
 import logging
@@ -55,63 +21,74 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from . import memory_pulse
+except ImportError:  # loaded directly by path
+    _pulse_spec = importlib.util.spec_from_file_location(
+        f"{__name__}_pulse", Path(__file__).with_name("memory_pulse.py")
+    )
+    assert _pulse_spec is not None and _pulse_spec.loader is not None
+    memory_pulse = importlib.util.module_from_spec(_pulse_spec)
+    _pulse_spec.loader.exec_module(memory_pulse)
+
+PULSE_DB = memory_pulse.PULSE_DB
+PULSE_TAG = memory_pulse.PULSE_TAG
+pulse_asks = memory_pulse.pulse_asks
+without_pulse = memory_pulse.without_pulse
+
+
+try:
     from ... import on_duty  # ty: ignore[import-not-found]
 except ImportError:  # this file loaded on its own, by path (tests, the upstream contract)
-    import importlib.util as _util
-    import pathlib as _pathlib
-
-    _spec = _util.spec_from_file_location(
-        "conduit_push_on_duty", _pathlib.Path(__file__).resolve().parents[2] / "on_duty.py"
+    _spec = importlib.util.spec_from_file_location(
+        "conduit_push_on_duty", Path(__file__).resolve().parents[2] / "on_duty.py"
     )
     assert _spec is not None and _spec.loader is not None
-    on_duty = _util.module_from_spec(_spec)
+    on_duty = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(on_duty)
 
 logger = logging.getLogger(__name__)
 
 STATE_DB = "state.db"
 ROOM_SOURCE = "bot_room"
+
 # A member whose room lives on another installation runs in room_<digest>
 # (gateway/session_api.room_session_id); a local member's session has an
 # ordinary id, so its stored source decides.
 ROOM_SESSION_ID = re.compile(r"room_[0-9a-f]{32}")
+
 # Hermes titles each member's session for a room "Group: <room id>", numbered
 # " #N" when the title is taken (room_rules reads it the same way).
 ROOM_TITLE = re.compile(r"Group: ([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?: #\d+)?")
-# room_settings.py, when this module is loaded on its own (the tests).
+
 SETTINGS_MODULE = "conduit_push_room_settings"
-# Compaction continuations and delegated children followed back to the
-# room's own session.
 LINEAGE_HOPS = 32
+
 # Hermes' own budget for a read-only reader (hermes_state): a rollback-journal
 # store keeps readers waiting while another process commits, and a WAL
 # writer's checkpoint shows them "disk I/O error" for a few milliseconds.
 READ_TIMEOUT = 5.0
+
 READ_RETRIES, READ_RETRY_PAUSE = 3, 0.05
+
 # Set on a MemoryManager while its session is a room's; a compaction that
 # moves the session to a new id keeps it.
 MARK = "_conduit_room_session"
 HOME = "_conduit_room_home"
 _GUARD_FLAG = "__conduit_room_guard__"
+
 # Every load's guard on duty (on_duty, notifier#1196).
 ON_DUTY = "conduit_push_room_memory_guards"
-# Pulse's store in a profile's home (pulse_store.DB_NAME), and the tag every
-# attempt's text holds (pulse_delivery.new_tag: "p", 8 hex digits, "-", the
-# attempt's number). Every ask names Pulse (pulse.pre_llm_call reads only those).
-PULSE_DB = "conduit-pulse.db"
-PULSE_TAG = re.compile(r"\bp[0-9a-f]{8}-[0-9]+\b")
-PULSE_NAME = "Pulse"
-# A whole text shorter than this (a delivery check's line) is easy to quote,
-# so only the ask itself matches it, by its digest.
-QUOTABLE = 500
 
 _lock = threading.Lock()
+
 # The MemoryManager this load guards, and each method name -> (Hermes' own method, this load's guard)
 _guarded_class: Any = None
+
 _guarded: dict[str, tuple[Callable[..., Any], Callable[..., Any]]] = {}
+
 _odd_id_logged = False
+
 _unread_count = 0
-_pulse_unread_count = 0
 
 
 def is_room_session(session_id: Any, home: Any = None) -> bool:
@@ -290,128 +267,12 @@ def _delegated(source: Any, config: Any) -> bool:
     )
 
 
-def pulse_asks(home: Any, texts: list[Any]) -> list[bool]:
-    """Which of ``texts`` are Pulse's own asks: each holds the whole text of
-    an attempt the profile's Pulse store sent. Anything unreadable counts as
-    no, so a turn is only kept from the provider when it is surely Pulse's."""
-    flags = [False] * len(texts)
-    tags = {
-        index: set(PULSE_TAG.findall(text))
-        for index, text in enumerate(texts)
-        if isinstance(text, str) and PULSE_NAME in text
-    }
-    tags = {index: found for index, found in tags.items() if found}
-    if not tags or home is None:
-        return flags
-    path = Path(home) / PULSE_DB
-    wanted = sorted(set().union(*tags.values()))
-    for attempt in range(READ_RETRIES + 1):
-        try:
-            if not path.exists():
-                return flags
-            sent = _sent(path, wanted)
-            break
-        except Exception as error:
-            if attempt == READ_RETRIES or "disk i/o error" not in str(error).lower():
-                _pulse_unread()
-                return flags
-            time.sleep(READ_RETRY_PAUSE)
-    for index, found in tags.items():
-        flags[index] = any(_sent_as(sent[tag], texts[index]) for tag in found if tag in sent)
-    return flags
-
-
-def _sent(path: Path, wanted: list[str]) -> dict[str, tuple[Any, Any]]:
-    """Each wanted tag's stored text and digest, from Pulse's store, read-only."""
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=READ_TIMEOUT)
-    try:
-        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(attempts)")}
-        digest = "text_sha" if "text_sha" in columns else "''"
-        sent: dict[str, tuple[Any, Any]] = {}
-        for start in range(0, len(wanted), 500):
-            chunk = wanted[start : start + 500]
-            sent.update(
-                (tag, (text, sha))
-                for tag, text, sha in conn.execute(
-                    f"SELECT tag, text, {digest} FROM attempts WHERE tag IN ({','.join('?' * len(chunk))})",
-                    chunk,
-                ).fetchall()
-            )
-        return sent
-    finally:
-        conn.close()
-
-
-def _sent_as(sent: tuple[Any, Any], text: str) -> bool:
-    """Whether ``text`` is the attempt's ask. While Pulse keeps the attempt's
-    whole text, the ask holds it. Once Pulse has cut a finished attempt to its
-    first line (pulse_store.trim_finished), only the digest kept of the whole
-    text can say, so a user quoting that first line isn't taken for Pulse (an
-    attempt cut before digests were kept has none to match). A store Pulse
-    hasn't opened since digests came matches by text, as before."""
-    whole, digest = sent
-    if not isinstance(whole, str) or not whole:
-        return False
-    # Hermes strips the text it hands a provider as the last message, so the
-    # ask then holds the attempt's text without the whitespace around it. A
-    # digest is of the stripped text (pulse_store.text_digest), or of the
-    # whole one for an attempt stored before 0.153.4: once that one is cut,
-    # the stripped ask matches it with the newline its text ended with put back.
-    if not isinstance(digest, str) or not digest:
-        return whole.strip() in text
-    if digest in (_digest(whole), _digest(whole.strip())) and len(whole) >= QUOTABLE:
-        return whole.strip() in text
-    return digest in (_digest(text), _digest(text.strip()), _digest(text + "\n"))
-
-
-def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def _pulse_unread() -> None:
-    """Warns on the first failure and every 100th after: Pulse's turns then
-    reach the memory provider as Hermes sends them, which an operator should see."""
-    global _pulse_unread_count
-    _pulse_unread_count += 1
-    if _pulse_unread_count % 100 == 1:
-        logger.warning(
-            "conduit_push: couldn't read Pulse's store to tell its turns from the user's (%d times "
-            "so far); until it can be read, Pulse's turns are saved into the memory provider",
-            _pulse_unread_count,
-            exc_info=True,
-        )
-    else:
-        logger.debug("conduit_push: couldn't read Pulse's store", exc_info=True)
-
-
 def _pulse_ask(manager: Any, text: Any) -> bool:
     return pulse_asks(_home(manager), [text])[0]
 
 
 def _home(manager: Any) -> Any:
     return getattr(manager, HOME, None) or _hermes_home()
-
-
-def without_pulse(home: Any, messages: Any) -> Any:
-    """``messages`` with Pulse's turns left out: each of its asks and what
-    followed it (the reply, its tool calls) up to the next user message. The
-    list itself when nothing in it is Pulse's."""
-    if not isinstance(messages, list) or not messages:
-        return messages
-    asks = [
-        i for i, row in enumerate(messages) if isinstance(row, dict) and row.get("role") == "user"
-    ]
-    flags = pulse_asks(home, [messages[i].get("content") for i in asks])
-    if not any(flags):
-        return messages
-    pulse = {i for i, flag in zip(asks, flags, strict=False) if flag}
-    kept, skipping = [], False
-    for index, row in enumerate(messages):
-        if isinstance(row, dict) and row.get("role") == "user":
-            skipping = index in pulse
-        if not skipping:
-            kept.append(row)
-    return kept
 
 
 def review_snapshot(home: Any, session_id: Any, messages: Any, explicit: bool = False) -> Any:
@@ -452,10 +313,6 @@ def _guard(original: Callable[..., Any], wrapper: Callable[..., Any]) -> Callabl
     functools.update_wrapper(wrapper, original)
     setattr(wrapper, _GUARD_FLAG, True)
     return wrapper
-
-
-# The wrappers take whatever Hermes passes and hand it on as it came, so a
-# change to these signatures upstream can't break every chat.
 
 
 def _initialize_all(original: Callable[..., Any]) -> Callable[..., Any]:
