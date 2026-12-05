@@ -33,7 +33,7 @@ def _load(name, path):
 
 watches = _load("conduit_push.call_watches", ROOT / "call_watches.py")
 call_tool = _load("conduit_push.call_tool", ROOT / "call_tool.py")
-calls = sys.modules["conduit_push.calls"]
+calls = importlib.import_module("conduit_push.calls")
 CallStore = sys.modules["conduit_push.calls_store"].CallStore
 
 RUN = "cron_{}_20261011_120000"
@@ -93,7 +93,7 @@ class FakeHermes:
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(watches, "get_hermes_home", lambda: tmp_path)
     monkeypatch.setattr(calls, "get_hermes_home", lambda: tmp_path)
-    monkeypatch.setattr(watches.client, "load_state", lambda: {"credential": "x"})
+    monkeypatch.setattr(sys.modules["conduit_push.client"], "load_state", lambda: {"credential": "x"})
     CallStore(tmp_path).update_settings({"enabled": True})
     return tmp_path
 
