@@ -1180,7 +1180,7 @@ def test_a_background_task_finishing_off_its_turns_context_names_the_chats_profi
 
 def test_a_chats_close_on_hermes_thread_stops_its_turn_in_the_chats_profile(homes, monkeypatch):
     ambient, yelan, launch, _ = homes
-    monkeypatch.setattr(sys.modules["conduit_push.pulse"], "turns_marked", True)
+    monkeypatch.setattr(importlib.import_module("conduit_push.pulse"), "turns_marked", True)
     ended = []
     monkeypatch.setattr(plugin.calls, "turn_ended",
                         lambda session_id, kind, profile=None, fallback=None: ended.append((kind, profile)) or False)

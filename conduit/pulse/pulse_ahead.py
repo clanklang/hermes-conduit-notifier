@@ -46,7 +46,7 @@ from typing import Any, Callable, Optional, Sequence
 from . import pulse_brief as brief
 from . import pulse_candidates as candidates
 from . import pulse_dates
-from ... import pulse_followup as followup  # ty: ignore[import-not-found]
+from . import pulse_followup as followup
 from . import pulse_learning as learning
 from . import pulse_ledger as ledger
 from . import pulse_picks
