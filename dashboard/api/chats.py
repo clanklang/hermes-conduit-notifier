@@ -91,7 +91,7 @@ def _takeover_ids(body: Any) -> list:
 
 
 def _takeover() -> Any:
-    return core._plugin_package_module("chat_takeover")
+    return core._plugin_package_module("conduit.chats.chat_takeover")
 
 
 def _takeover_call(call: Callable[[Any], Any]) -> Any:
@@ -222,10 +222,6 @@ if "hermes_cli.web_server" in sys.modules:
 # which a client may send as an escape: six bytes (\uXXXX), or twelve for a character past the
 # basic plane (an emoji), which is a pair of them.
 TURN_SURFACE_MAX_BODY_BYTES = 256 * 1024
-_turn_surface_module: Any = None
-_turn_surface_lock = threading.Lock()
-
-
 _voice_archive_module: Any = None
 _voice_archive_lock = threading.Lock()
 
@@ -246,18 +242,7 @@ def _voice_archive() -> Any:
 
 
 def _turn_surface() -> Any:
-    """turn_surface.py in the plugin's folder, loaded once."""
-    global _turn_surface_module
-    with _turn_surface_lock:
-        if _turn_surface_module is None:
-            path = os.path.join(core._plugin_root(), "turn_surface.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_turn_surface", path)
-            if spec is None or spec.loader is None:
-                raise RuntimeError("This plugin install is missing turn_surface.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _turn_surface_module = module
-        return _turn_surface_module
+    return core._plugin_package_module("conduit.chats.turn_surface")
 
 
 def record_turn_surface(body: Any) -> bool:

@@ -44,7 +44,7 @@ def routes(monkeypatch):
     monkeypatch.setitem(sys.modules, "agent.auxiliary_client", client)
     monkeypatch.setitem(sys.modules, "agent.model_metadata", metadata)
     monkeypatch.delitem(sys.modules, "conduit_push_helper_routes_grok", raising=False)
-    spec = importlib.util.spec_from_file_location("conduit_push_helper_routes_test", ROOT / "helper_routes.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_helper_routes_test", ROOT / "conduit" / "chats" / "helper_routes.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.client, module.metadata, module.asked = client, metadata, asked
@@ -115,7 +115,7 @@ def test_a_route_that_cant_be_read_leaves_hermes_call_alone(routes):
 def test_grok_47_stays_until_the_last_load_that_wants_it_unloads(routes):
     """Each profile's load has its own module state: the first to unload
     doesn't take grok-4.7 away from the others."""
-    spec = importlib.util.spec_from_file_location("conduit_push_helper_routes_test_b", ROOT / "helper_routes.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_helper_routes_test_b", ROOT / "conduit" / "chats" / "helper_routes.py")
     other = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(other)
     own = routes.metadata._GROK_EFFORT_CAPABLE_PREFIXES

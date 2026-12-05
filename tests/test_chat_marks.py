@@ -25,18 +25,8 @@ if "conduit_push" not in sys.modules:
     sys.modules["conduit_push"] = _pkg
 
 
-def _load(name, path):
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-marks = _load("conduit_push.chat_marks_store", ROOT / "chat_marks_store.py")
-tool = _load("conduit_push.chat_done_tool", ROOT / "chat_done_tool.py")
+marks = importlib.import_module("conduit_push.chat_marks_store")
+tool = importlib.import_module("conduit_push.chat_done_tool")
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_chat_marks", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(_api_spec)
 _api_spec.loader.exec_module(api)

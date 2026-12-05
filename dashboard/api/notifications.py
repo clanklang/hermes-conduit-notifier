@@ -132,26 +132,10 @@ async def put_cron_notifications(request: Request, response: Response,
 # The user picks in Conduit which sources' replies push "reply ready": Conduit,
 # Hermes Desktop and the web dashboard, messaging apps, the terminal. The
 # choice lives in the profile's conduit-notifications.json, read by the
-# plugin's turn-end hook (agent process) through reply_sources.py (loaded by
-# path: this module can't import the plugin package).
-
-_reply_sources_module: Any = None
-_reply_sources_lock = threading.Lock()
-
+# plugin's turn-end hook in the agent process.
 
 def _reply_sources() -> Any:
-    """reply_sources.py in the plugin's folder, loaded once."""
-    global _reply_sources_module
-    with _reply_sources_lock:
-        if _reply_sources_module is None:
-            path = os.path.join(core._plugin_root(), "reply_sources.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_reply_sources", path)
-            if spec is None or spec.loader is None or not os.path.isfile(path):
-                raise core.TokenError(501, "This plugin install is missing reply_sources.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _reply_sources_module = module
-        return _reply_sources_module
+    return core._plugin_package_module("conduit.chats.reply_sources")
 
 
 def reply_source_settings() -> Dict[str, Any]:
@@ -198,23 +182,10 @@ _on_screen_limiter = core._MintLimiter(ON_SCREEN_LIMIT, ON_SCREEN_WINDOW_S,
 # throttled one is told about its own reports.
 _in_use_limiter = core._MintLimiter(ON_SCREEN_LIMIT, ON_SCREEN_WINDOW_S,
                                     message="Too many computer-in-use reports; try again shortly")
-_chat_on_screen_module: Any = None
-_chat_on_screen_lock = threading.Lock()
 
 
 def _chat_on_screen() -> Any:
-    """chat_on_screen.py in the plugin's folder, loaded once."""
-    global _chat_on_screen_module
-    with _chat_on_screen_lock:
-        if _chat_on_screen_module is None:
-            path = os.path.join(core._plugin_root(), "chat_on_screen.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_chat_on_screen", path)
-            if spec is None or spec.loader is None or not os.path.isfile(path):
-                raise core.TokenError(501, "This plugin install is missing chat_on_screen.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _chat_on_screen_module = module
-        return _chat_on_screen_module
+    return core._plugin_package_module("conduit.chats.chat_on_screen")
 
 
 def set_chat_on_screen(body: Any) -> Dict[str, Any]:
@@ -279,23 +250,8 @@ async def put_chat_on_screen(request: Request, response: Response, profile: Opti
 # (agent process), which skip that chat's reply and failure pushes.
 
 CHAT_MUTE_MAX_BODY_BYTES = 8 * 1024
-_chat_mute_module: Any = None
-_chat_mute_lock = threading.Lock()
-
-
 def _chat_mute() -> Any:
-    """chat_mute.py in the plugin's folder, loaded once."""
-    global _chat_mute_module
-    with _chat_mute_lock:
-        if _chat_mute_module is None:
-            path = os.path.join(core._plugin_root(), "chat_mute.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_chat_mute", path)
-            if spec is None or spec.loader is None or not os.path.isfile(path):
-                raise core.TokenError(501, "This plugin install is missing chat_mute.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _chat_mute_module = module
-        return _chat_mute_module
+    return core._plugin_package_module("conduit.chats.chat_mute")
 
 
 def _same_chats(id_lists: list) -> list:
@@ -391,23 +347,10 @@ async def put_muted_chat(request: Request, response: Response, profile: Optional
 QUIET_TURNS_LIMIT = 240
 _quiet_turns_limiter = core._MintLimiter(QUIET_TURNS_LIMIT, CRON_WINDOW_S,
                                          message="Too many quiet reply checks; try again shortly")
-_quiet_turns_module: Any = None
-_quiet_turns_lock = threading.Lock()
 
 
 def _quiet_turns() -> Any:
-    """quiet_turns.py in the plugin's folder, loaded once."""
-    global _quiet_turns_module
-    with _quiet_turns_lock:
-        if _quiet_turns_module is None:
-            path = os.path.join(core._plugin_root(), "quiet_turns.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_quiet_turns", path)
-            if spec is None or spec.loader is None or not os.path.isfile(path):
-                raise core.TokenError(501, "This plugin install is missing quiet_turns.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _quiet_turns_module = module
-        return _quiet_turns_module
+    return core._plugin_package_module("conduit.chats.quiet_turns")
 
 
 def quiet_turn(session_ids: list) -> Dict[str, Any]:

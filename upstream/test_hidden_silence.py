@@ -57,7 +57,7 @@ def test_hermes_lets_a_hidden_turn_stay_silent(known_failure: Any) -> None:
 def test_the_guard_is_on_hermes_rule() -> None:
     from gateway import response_filters
 
-    spec = importlib.util.spec_from_file_location("conduit_hidden_silence", ROOT / "hidden_silence.py")
+    spec = importlib.util.spec_from_file_location("conduit_hidden_silence", ROOT / "conduit" / "chats" / "hidden_silence.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

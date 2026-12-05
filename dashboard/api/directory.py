@@ -26,7 +26,7 @@ def _here() -> Any:
     """This profile as the directory sees it, with the other bots on this host."""
     tool = core._plugin_package_module("directory_tool")
     sharing = core._plugin_package_module("profile_sharing")
-    titles = core._plugin_package_module("session_titles")
+    titles = core._plugin_package_module("conduit.chats.session_titles")
     home = Path(core._calls_home())
     store = core._plugin_package_module("directory_store")
     profile = home.name if home.parent.name == "profiles" and home.name else "default"

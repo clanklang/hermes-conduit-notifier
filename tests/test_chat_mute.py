@@ -16,7 +16,7 @@ def _load(name, path):
     return module
 
 
-mute = _load("conduit_chat_mute_test", ROOT / "chat_mute.py")
+mute = _load("conduit_chat_mute_test", ROOT / "conduit" / "chats" / "chat_mute.py")
 api = _load("conduit_plugin_api_chat_mute", ROOT / "dashboard" / "plugin_api.py")
 ChatMuteStore = mute.ChatMuteStore
 

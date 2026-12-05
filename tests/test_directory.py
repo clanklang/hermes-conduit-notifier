@@ -434,8 +434,7 @@ def test_a_bot_still_on_the_host_is_still_a_conflict(bots, hermes, monkeypatch):
 def test_the_holds_list_and_policy_routes(bots, hermes, monkeypatch, tmp_path):
     api = pytest.importorskip("fastapi") and _plugin_api()
     monkeypatch.setattr(api.core, "_calls_home", lambda: bots["nahida"])
-    monkeypatch.setattr(api.core, "_plugin_package_module", lambda name: _load(f"conduit_push.{name}",
-                                                                                 ROOT / f"{name}.py"))
+    monkeypatch.setattr(api.core, "_plugin_package_module", lambda name: importlib.import_module(f"conduit_push.{name}"))
     directory = ds.Directory(bots["hermes"])
     papers = directory.add("nahida", passport())
     holds = api.directory.read_holds()

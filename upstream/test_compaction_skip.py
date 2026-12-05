@@ -68,7 +68,7 @@ def test_the_guard_is_on_hermes_check() -> None:
 
     from agent import conversation_loop
 
-    spec = importlib.util.spec_from_file_location("conduit_compaction_skip", ROOT / "compaction_skip.py")
+    spec = importlib.util.spec_from_file_location("conduit_compaction_skip", ROOT / "conduit" / "chats" / "compaction_skip.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

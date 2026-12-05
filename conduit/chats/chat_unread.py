@@ -1,0 +1,152 @@
+"""Unread chats: when each chat last got a row the chat shows.
+
+Conduit counts a chat unread when Hermes' listing reports more messages than
+it had when the user last had the chat open. That count takes every stored
+row, rows no chat draws included: a workstream's wake and the bare silence
+marker answering it, a background turn's tool calls and tool results, a
+compaction's summary. So any background turn in a Bot Chat lit the unread
+dot with nothing new to read (hermes-conduit#3594). ``last_visible`` says
+when each chat last got a row a person reads there: a user or assistant row
+with words in it, not hidden (``display_kind`` "hidden"), not a compaction's
+summary and not only a silence marker. A cron job's note counts. Conduit
+then keeps the chat read when that time is no newer than when it was seen.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from ... import pulse_hermes as hermes  # ty: ignore[import-not-found]
+from ..notifications import events
+
+MAX_IDS = 200
+# A chat's newest rows looked at for one that isn't only a silence marker. A
+# Bot Chat's background turns each end in one, so this goes far back; past it
+# the chat is left out of the answer (not known), never answered None.
+NEWEST_ROWS = 1000
+
+
+def _visible_rows() -> str:
+    """SQL: a user or assistant row the chat draws, by its stored fields."""
+    return (
+        "role IN ('user', 'assistant') AND active = 1 AND COALESCE(display_kind, '') != 'hidden' "
+        "AND trim(COALESCE(content, ''), ' ' || char(9, 10, 13)) != '' AND " + hermes._not_summary()
+    )
+
+
+def last_visible(home: Path, ids: Iterable[Any]) -> dict[str, float | None]:
+    """Per chat id, the time of its newest row the chat shows, or None when it
+    has none. A chat this can't tell for is left out, and Conduit keeps its dot
+    by count: ids past MAX_IDS, a chat whose newest NEWEST_ROWS shown rows are
+    all silence markers, and one whose newest shown row's time isn't a number.
+    Ids that aren't text are left out. Raises pulse_hermes.HermesUnreadable
+    when state.db can't be read."""
+    found: dict[str, float | None] = {}
+    for chat_id, row in _newest_shown(home, ids, text_only=False).items():
+        if row is None:
+            found[chat_id] = None
+        else:
+            at = _seconds(row["timestamp"])
+            if at is not None:
+                found[chat_id] = at
+    return found
+
+
+PREVIEW_CHARS = 300
+# Hermes' footer under a prompt holding an @file:/@url: reference, for the
+# model only (Conduit's bubble drops it, MessageNormalizer.removingContextFooter).
+_CONTEXT_FOOTER = re.compile(
+    r"(?:^|\n)--- (?:Context Warnings|Attached Context) ---[ \t]*(?:\r?\n|$)"
+)
+_PICTURE_ONLY = re.compile(r"(?:[ \t]*\[screenshot(?: detail=(?:low|high|auto))?\][ \t]*\n?)+")
+
+
+def preview_text(role: str, content: Any) -> str:
+    """A shown row as the chat list's preview line: a prompt as typed (no
+    turn context, no reference footer, no picture markers), whitespace
+    folded, cut at PREVIEW_CHARS. Empty when nothing a person typed or read
+    is left."""
+    text = content if isinstance(content, str) else ""
+    if role == "user":
+        text = hermes.typed(text)
+        footer = _CONTEXT_FOOTER.search(text)
+        if footer:
+            text = text[: footer.start()]
+        text = _PICTURE_ONLY.sub("\n", text)
+    text = " ".join(text.split())
+    return text[:PREVIEW_CHARS].rstrip()
+
+
+def latest_preview(home: Path, ids: Iterable[Any]) -> dict[str, dict[str, Any] | None]:
+    """Per chat id, its newest message the chat shows, for the chat list's
+    preview line (hermes-conduit#3717): ``{"role": "user"|"assistant",
+    "text": ..., "at": seconds or None}``, or None when the chat has none.
+    Rows ``last_visible`` passes over are passed over here too, and so is a
+    prompt that was only pictures (its text is empty). A chat this can't tell
+    for is left out, as ``last_visible`` leaves it out. Raises
+    pulse_hermes.HermesUnreadable when state.db can't be read."""
+    found: dict[str, dict[str, Any] | None] = {}
+    for chat_id, row in _newest_shown(home, ids, text_only=True).items():
+        found[chat_id] = (
+            None
+            if row is None
+            else {
+                "role": row["role"],
+                "text": preview_text(row["role"], row["shown"]),
+                "at": _seconds(row["timestamp"]),
+            }
+        )
+    return found
+
+
+def _newest_shown(home: Path, ids: Iterable[Any], *, text_only: bool) -> dict[str, Any]:
+    """Per chat id (the first MAX_IDS text ids), its newest shown row that
+    isn't only a silence marker (and, with ``text_only``, still has words
+    once ``preview_text`` cleans it), or None when it has none in all its
+    rows. A chat whose newest NEWEST_ROWS shown rows don't hold one is left
+    out."""
+    wanted = list(dict.fromkeys(i.strip() for i in ids if isinstance(i, str) and i.strip()))[
+        :MAX_IDS
+    ]
+    found: dict[str, Any] = {}
+    if not wanted:
+        return found
+    conn = hermes._connect(home)
+    try:
+        # ``shown``: the row's own words, without a summary a compaction
+        # folded into it (pulse_hermes._shown), which the preview reads.
+        query = (
+            f"SELECT role, content, {hermes._shown()} AS shown, timestamp FROM messages "
+            f"WHERE session_id = ? AND {_visible_rows()} ORDER BY id DESC LIMIT ?"
+        )
+        for chat_id in wanted:
+            rows = 0
+            for row in conn.execute(query, (chat_id, NEWEST_ROWS)):
+                rows += 1
+                if events.is_silent_response(row["content"]):
+                    continue
+                if text_only and not preview_text(row["role"], row["shown"]):
+                    continue
+                found[chat_id] = row
+                break
+            else:
+                if rows < NEWEST_ROWS:
+                    found[chat_id] = None
+    except Exception as error:
+        raise hermes.HermesUnreadable(str(error)) from error
+    finally:
+        conn.close()
+    return found
+
+
+def _seconds(value: Any) -> float | None:
+    """A stored row time as seconds, or None for one that isn't a number (an
+    odd row shouldn't fail the whole answer)."""
+    try:
+        at = float(value)
+    except (TypeError, ValueError):
+        return None
+    return at if at == at and at not in (float("inf"), float("-inf")) else None

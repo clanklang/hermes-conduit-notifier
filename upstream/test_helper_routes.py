@@ -66,7 +66,7 @@ def test_hermes_lets_grok_47_take_a_reasoning_setting(known_failure: Any) -> Non
 def test_the_guards_are_on_hermes(custom_chat: Any) -> None:
     from agent import model_metadata
 
-    spec = importlib.util.spec_from_file_location("conduit_helper_routes", ROOT / "helper_routes.py")
+    spec = importlib.util.spec_from_file_location("conduit_helper_routes", ROOT / "conduit" / "chats" / "helper_routes.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

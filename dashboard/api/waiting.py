@@ -86,7 +86,7 @@ def _open_questions(home: Any) -> list:
         except Exception:  # noqa: BLE001 — the row then names no chat to open
             bot_chat = ""
     try:
-        titles = core._plugin_package_module("session_titles").title
+        titles = core._plugin_package_module("conduit.chats.session_titles").title
     except Exception:  # noqa: BLE001 — rows without a title still list
         titles = None
     for card in cards:

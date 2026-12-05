@@ -9,7 +9,7 @@ import types
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_desktop", ROOT / "bot_chat_desktop.py")
+_spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_desktop", ROOT / "conduit" / "chats" / "bot_chat_desktop.py")
 desktop = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(desktop)
 
@@ -145,7 +145,7 @@ def test_a_store_that_cannot_be_read_opens_the_chat_as_hermes_had_it(hermes):
 
 def _another_load():
     """A second load of the plugin's module: its own state, the same Hermes module."""
-    spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_desktop_again", ROOT / "bot_chat_desktop.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_desktop_again", ROOT / "conduit" / "chats" / "bot_chat_desktop.py")
     again = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(again)
     return again

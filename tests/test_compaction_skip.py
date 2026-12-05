@@ -31,7 +31,7 @@ def skip(monkeypatch):
     agent.conversation_loop = loop
     monkeypatch.setitem(sys.modules, "agent", agent)
     monkeypatch.setitem(sys.modules, "agent.conversation_loop", loop)
-    spec = importlib.util.spec_from_file_location("conduit_push_compaction_skip_test", ROOT / "compaction_skip.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_compaction_skip_test", ROOT / "conduit" / "chats" / "compaction_skip.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.loop, module.own, module.calls = loop, check, calls
@@ -87,7 +87,7 @@ def test_hermes_status_lines_are_told_apart_from_replies(skip):
 
 def test_another_profiles_unload_leaves_this_loads_guard_on(skip):
     # notifier#1196: the later load unloading used to put Hermes' own check back for every profile.
-    spec = importlib.util.spec_from_file_location("conduit_push_compaction_skip_other", ROOT / "compaction_skip.py")
+    spec = importlib.util.spec_from_file_location("conduit_push_compaction_skip_other", ROOT / "conduit" / "chats" / "compaction_skip.py")
     other = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(other)
     assert skip.install() and other.install()

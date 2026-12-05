@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_adopt", ROOT / "bot_chat_adopt.py")
+_spec = importlib.util.spec_from_file_location("conduit_push_test_bot_chat_adopt", ROOT / "conduit" / "chats" / "bot_chat_adopt.py")
 adopt_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(adopt_mod)
 

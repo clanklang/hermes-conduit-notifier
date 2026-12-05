@@ -30,14 +30,15 @@ from typing import Any
 PLUGIN = Path(__file__).resolve().parents[1]
 
 CHILD = r"""
-import importlib.util, json, sys, threading
+import json, sys, threading, types
 from tui_gateway import server
 from hermes_cli import active_sessions
 from hermes_constants import get_hermes_home
 
-spec = importlib.util.spec_from_file_location("conduit_upstream_chat_takeover", sys.argv[1] + "/chat_takeover.py")
-takeover = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(takeover)
+plugin = types.ModuleType("conduit_push")
+plugin.__path__ = [sys.argv[1]]
+sys.modules[plugin.__name__] = plugin
+from conduit_push import chat_takeover as takeover
 
 
 class Socket:  # a client still attached

@@ -55,7 +55,7 @@ def _reply(**kwargs):
     plugin._post_llm_call(**kwargs)
     plugin._on_session_end(session_id=kwargs.get("session_id"), task_id=kwargs.get("task_id"),
                            turn_id=kwargs.get("turn_id"), completed=True, failed=False, interrupted=False)
-titles = _load("conduit_push.session_titles", ROOT / "session_titles.py")
+titles = importlib.import_module("conduit_push.session_titles")
 loop = _load("conduit_push.clarify_loop", ROOT / "clarify_loop.py")
 
 

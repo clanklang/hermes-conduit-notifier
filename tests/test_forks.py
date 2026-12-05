@@ -21,7 +21,7 @@ PREDICTION = '{"replies":[{"text":"Re-share the tarball and I\'ll try grabbing i
 
 
 def _load(name="conduit_forks_under_test"):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "forks.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "chats" / "forks.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
