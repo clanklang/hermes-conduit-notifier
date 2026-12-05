@@ -28,7 +28,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 watches = _load("conduit_push.call_watches", ROOT / "call_watches.py")
@@ -513,7 +513,7 @@ def test_a_report_whose_fields_went_astray_hears_the_call_to_copy(home, hermes, 
 
 
 def test_conduit_call_user_sends_a_watch_run_to_its_report(home, hermes, clock, monkeypatch):
-    monkeypatch.setattr(call_tool.client, "load_state", lambda: {"credential": "x"})
+    monkeypatch.setattr(sys.modules["conduit_push.client"], "load_state", lambda: {"credential": "x"})
     job_id = _homelab(hermes)
     answer = json.loads(call_tool.handle({"reason": "Down.", "asked_by_user": True}, session_id=RUN.format(job_id)))
     assert answer["ok"] is False and answer["error"] == "use_report"

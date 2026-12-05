@@ -45,7 +45,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 calls = _load("conduit_push.calls", ROOT / "calls.py")
@@ -719,7 +719,7 @@ call_tool = sys.modules["conduit_push.call_tool"]
 
 @pytest.fixture
 def paired(monkeypatch):
-    monkeypatch.setattr(call_tool.client, "load_state", lambda: {"credential": "x"})
+    monkeypatch.setattr(sys.modules["conduit_push.client"], "load_state", lambda: {"credential": "x"})
 
 
 @pytest.fixture(autouse=True)
@@ -845,7 +845,7 @@ def test_the_tool_shows_whenever_paired_even_with_calls_off(home, paired, monkey
     assert "calls they ask for" in _tool({"reason": "Call me.", "asked_by_user": True}, session_id="st-2")["note"]
     _settings(home, enabled=True, when_asked=False, decides=False)
     assert call_tool.available() is True
-    monkeypatch.setattr(call_tool.client, "load_state", lambda: None)
+    monkeypatch.setattr(sys.modules["conduit_push.client"], "load_state", lambda: None)
     assert call_tool.available() is False
 
 
@@ -1672,7 +1672,7 @@ def test_an_approval_answered_on_a_call_resolves_only_the_request_it_read_out(ho
 
     approval.resolve_gateway_approval = resolve
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    monkeypatch.setattr(calls, "APPROVAL_ANSWER_POLL_S", 0.01)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_ANSWER_POLL_S", 0.01)
     # The alert's own call isn't what this checks.
     monkeypatch.setattr(calls, "alert", lambda *args, **kwargs: None)
     _settings(home, alerts=True)
@@ -1708,7 +1708,7 @@ def test_an_approval_follower_reads_the_calls_file_only_when_it_changes(home, fa
 
     approval.resolve_gateway_approval = resolve
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    monkeypatch.setattr(calls, "APPROVAL_ANSWER_POLL_S", 0.01)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_ANSWER_POLL_S", 0.01)
     monkeypatch.setattr(calls, "alert", lambda *args, **kwargs: None)
     # Any write counts as settled at once, so the test needn't wait 2 s.
     monkeypatch.setattr(calls_store, "SETTLED_NS", 0)
@@ -1745,8 +1745,8 @@ def test_an_approval_follower_still_reads_an_unchanged_file_now_and_then(home, f
     approval.list_gateway_approvals = lambda key: []
     approval.resolve_gateway_approval = lambda *args, **kwargs: 0
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    monkeypatch.setattr(calls, "APPROVAL_ANSWER_POLL_S", 0.01)
-    monkeypatch.setattr(calls, "APPROVAL_QUIET_RECHECK_S", 0.05)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_ANSWER_POLL_S", 0.01)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_QUIET_RECHECK_S", 0.05)
     monkeypatch.setattr(calls, "alert", lambda *args, **kwargs: None)
     monkeypatch.setattr(calls_store, "SETTLED_NS", 0)
     _settings(home, alerts=True)
@@ -1788,7 +1788,7 @@ def test_a_call_answer_waits_for_hermes_to_list_its_approval(home, fake, monkeyp
     approval.list_gateway_approvals = pending
     approval.resolve_gateway_approval = resolve
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    monkeypatch.setattr(calls, "APPROVAL_ANSWER_POLL_S", 0.01)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_ANSWER_POLL_S", 0.01)
     monkeypatch.setattr(calls, "alert", lambda *args, **kwargs: None)
     _settings(home, alerts=True)
     plugin._pre_approval_request(session_key="sk-1", session_id="rt-1", description="Delete the build",
@@ -1806,7 +1806,7 @@ def test_a_call_answer_no_pending_approval_takes_is_said_not_to_have_gone(home, 
     approval.list_gateway_approvals = lambda key: []
     approval.resolve_gateway_approval = lambda *args, **kwargs: pytest.fail("nothing to resolve")
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    monkeypatch.setattr(calls, "APPROVAL_ANSWER_POLL_S", 0.01)
+    monkeypatch.setattr(sys.modules["conduit_push.conduit.calls.approval_follow"], "APPROVAL_ANSWER_POLL_S", 0.01)
     monkeypatch.setattr(calls, "alert", lambda *args, **kwargs: None)
     _settings(home, alerts=True)
     plugin._pre_approval_request(session_key="sk-1", session_id="rt-1", description="Delete the build",
@@ -1825,7 +1825,7 @@ def test_a_call_answer_resolves_nothing_when_two_pending_approvals_share_its_com
     ]
     approval.resolve_gateway_approval = lambda *args, **kwargs: pytest.fail("resolved a request the user can't be told")
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
-    assert calls._resolve_approval("sk-1", "make clean", {"choice": "once", "reason": "", "command_sha": ""}) == 0
+    assert sys.modules["conduit_push.conduit.calls.approval_follow"]._resolve_approval("sk-1", "make clean", {"choice": "once", "reason": "", "command_sha": ""}) == 0
 
 
 # --- Alert calls while the user is at a screen (notifier #474) ---------------

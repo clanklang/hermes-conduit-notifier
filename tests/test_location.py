@@ -35,7 +35,7 @@ def _load(name, path):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module
+    return sys.modules[name]
 
 
 location = _load("conduit_push.location_store", ROOT / "location_store.py")
