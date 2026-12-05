@@ -65,7 +65,6 @@ def _row(
     if work.session_id:
         row["link"] = _link(work.ref, work.session_id, (work.executor or {}).get("bot"))
     if work.kind == "workstream" and (work.executor or {}).get("model"):
-        # The model the bot named for it at its start (issue 2788); others run on the Workstream Model.
         row["model"] = work_models.label(work.executor["model"])
     if work.kind == "ask_out":
         row["asked"] = runtime._ask_bot(work)
@@ -171,8 +170,6 @@ def _read(runtime: ModuleType, home: Path, work: work_store.Work, transcript: bo
     if tree:
         out["worktree"] = {"path": tree.get("path"), "branch": tree.get("branch")}
     if work.kind == "workstream":
-        # The ledger: what it found, relies on and changed, what the user
-        # told it in its chat, and what was sent to it (work_coord).
         store = work_store.Store(home)
         try:
             work_coord.read_user_words(home, store, work)

@@ -50,7 +50,6 @@ def _start(
     from ... import session_titles  # ty: ignore[import-not-found]
 
     if title.casefold() == session_titles.BOT_CHAT_TITLE.casefold():
-        # The title names its session, and that one names the coordinator.
         return {
             "ok": False,
             "error": "title",
@@ -261,7 +260,6 @@ def _start(
         store.outbox_done(item, "accepted")
     except Exception:
         runtime.logger.warning("conduit_push: recording a started workstream failed", exc_info=True)
-    # As it is now: a stop (or a short turn's end) may have come during the start.
     try:
         now = store.get(work.ref)
     except Exception:
