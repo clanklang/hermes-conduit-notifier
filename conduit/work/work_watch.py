@@ -32,7 +32,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from ... import work_coord, work_store  # ty: ignore[import-not-found]
+from ... import work_coord  # ty: ignore[import-not-found]
+from . import work_store
 
 logger = logging.getLogger(__name__)
 

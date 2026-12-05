@@ -2362,7 +2362,7 @@ def test_the_whole_home_chain_is_left_out_of_the_report(db, tmp_path):
 def test_a_bots_workstreams_are_not_chats_the_person_had(db, tmp_path):
     # Hermes shows a resolved workstream so Desktop's link opens it (notifier
     # #540); its brief and replies are the bot's, so Pulse still reads past it.
-    work_store = _load("conduit_push.work_store", ROOT / "work_store.py")
+    work_store = importlib.import_module("conduit_push.work_store")
     work_store.Store(tmp_path).add("workstream", title="Disk", status="done", session_id="ws")
     db.session()
     db.session("w", title="Work", pinned=0)

@@ -12,7 +12,6 @@ plugin, so loading it touches no real profile.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import shutil
 import subprocess
@@ -21,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from conftest import COPY_IGNORE, PLUGIN, ROOT
+from conftest import COPY_IGNORE, PLUGIN, ROOT, _work_store
 
 BOT_CHAT = "bot-chat-784"
 # More steps than a turn's budget (work_store.QUICK_STEPS, 5), counting the
@@ -58,16 +57,6 @@ script = handle_function_call("execute_code", {"code": code}, task_id="task-784"
 alone = handle_function_call("terminal", {"command": "echo no-session-784"}, task_id="other-task", session_id="")
 print(json.dumps({"script": script, "alone": alone}))
 """
-
-
-def _work_store():
-    if "conduit_work_store" in sys.modules:
-        return sys.modules["conduit_work_store"]
-    spec = importlib.util.spec_from_file_location("conduit_work_store", ROOT / "work_store.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _run(tmp_path: Path) -> dict:

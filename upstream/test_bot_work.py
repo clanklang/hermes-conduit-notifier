@@ -45,7 +45,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 import yaml
 
-from conftest import COPY_IGNORE, PLUGIN, ROOT, TOKEN, _free_port, _hermes_bin
+from conftest import COPY_IGNORE, PLUGIN, ROOT, TOKEN, _free_port, _hermes_bin, _work_store
 
 PROFILES = ("launch", "second")
 # How many steps a turn tries in a Bot Chat: one past the quick budget
@@ -63,16 +63,6 @@ def _fake_llm() -> Any:
     if not source.is_file():
         pytest.skip(f"this Hermes has no {source.relative_to(_hermes_dir())}")
     spec = importlib.util.spec_from_file_location("hermes_fake_llm_provider", source)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _work_store() -> Any:
-    if "conduit_work_store" in sys.modules:
-        return sys.modules["conduit_work_store"]
-    spec = importlib.util.spec_from_file_location("conduit_work_store", ROOT / "work_store.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -836,4 +826,3 @@ def test_on_an_aggregator_a_vendor_colon_name_is_hermes_slug_not_a_provider_swit
         assert "is not connected" not in str(seen[name]), seen[name]
         if isinstance(seen[name], dict):
             assert seen[name]["provider"] == "openrouter" and "/" in seen[name]["model"], seen[name]
-
