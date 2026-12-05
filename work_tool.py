@@ -65,19 +65,20 @@ import types
 from pathlib import Path
 from typing import Any, Callable, Optional
 import uuid
-from urllib.parse import quote, unquote
 
 from . import (degraded, directory_tool, hermes_store, room_rules, room_work, screen_lock, stamps, work_broker,
                work_coord, work_models, work_store, work_trees, work_watch)
 
-from .conduit.work import related_work
+from .conduit.work import related_work, work_links
 from .conduit.work.related_work import (_GENERIC, _WORKTREE, _apart, _covers, _files, _from_call, _related, _similar,
                                         _task_words, _words)
 from .conduit.work.shown_cards import (SHOW, SHOWN_CARDS, _SHOWN, _boards, _bridged_boards, _option_files,
                                         _options_line, _show_args, _shown, _shown_line, _shown_named)
 from .conduit.work.step_summaries import _masked, _summary
 from .conduit.work.tool_schemas import ANSWER_CHARS, ASK_CHARS, EMOJI, LINK_RULE, SCHEMAS
+from .conduit.work.work_links import _link
 from .conduit.work.work_text import _ago, _cut
+from .conduit.work.work_transcript import _asked_in, _in_transcript, _messages
 
 logger = logging.getLogger("hermes.plugins.conduit_push")
 
@@ -171,8 +172,6 @@ DIGEST_RESULT_CHARS = 240
 NOTE_CHARS = 8000
 # Open workstreams the Bot Chat has already heard from that stay in its note.
 DIGEST_HEARD_ITEMS = 6
-READ_MESSAGES = 12
-READ_MESSAGE_CHARS = 1500
 # What the coordinator's update carries of a report; the rest is in its chat.
 WAKE_REPORT_CHARS = 300
 PROGRESS_STEPS = 12
@@ -1140,102 +1139,13 @@ def _row(work: work_store.Work, *, result_chars: int = DIGEST_RESULT_CHARS) -> d
     return row
 
 
-def _link(ref: str, session_id: str, profile: Any) -> str:
-    """The chat's link in the app, on the bot's own profile (Conduit
-    switches to it first, as for a notification), then Hermes Desktop's
-    session reference (``@session:<profile>/<id>``, the profile left out for
-    the launch one), which Desktop draws as a chip that opens the workstream
-    by its id, joined to it while it runs, approval card and all. Conduit
-    reads the first and leaves the second out of the reply."""
-    named = isinstance(profile, str) and profile
-    query = f"?profile={quote(profile, safe='')}" if named else ""
-    link = f"[Open {ref}](conduit://session/{quote(session_id, safe='')}{query})"
-    secondary = named and profile != "default"
-    # Only a reference Desktop reads whole: Hermes' ids and profile names.
-    if not _DESKTOP_ID.fullmatch(session_id) or (secondary and not _DESKTOP_PROFILE.fullmatch(profile)):
-        return link
-    return f"{link} @session:{profile}/{session_id}" if secondary else f"{link} @session:{session_id}"
-
-
-_DESKTOP_ID = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.:-]{0,126}[A-Za-z0-9_])?")
-_DESKTOP_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-
-# A Markdown link to a chat in Conduit, whatever its words: group 1 the label,
-# group 2 the session id as written.
-_APP_LINK = re.compile(r"\[([^\]\n]*)\]\(conduit://session/([^)?\s]+)(?:\?[^)\s]*)?\)")
-# The profile a chat link names in its query ("?profile=nahida").
-_LINK_PROFILE = re.compile(r"[?&]profile=([^&)\s]+)")
-# A work link's label naming its workstream: "Open W3", "W3", "W3: Login bug".
-_LINK_REF = re.compile(r"\s*(?:Open\s+)?(W\d+)\b", re.IGNORECASE)
-# Desktop's reference the bot wrote after the link: after spaces, a dash, a
-# comma, a colon or an opening bracket, or on the next line.
-_WRITTEN_REF = re.compile(r"[\s,:(—–-]{0,6}@session:(?:([A-Za-z0-9][A-Za-z0-9_-]{0,63})/)?([A-Za-z0-9_.:-]+)")
-
-
 def mend_links(text: Any, home: Optional[Path] = None) -> Optional[str]:
-    """A reply with each link to one of this bot's workstreams put back as
-    ``_link`` writes it, else None. A bot that words the link its own way
-    ("[W7: Provision the LXC](conduit://session/…)", Zhongli 2026-11-07)
-    gets no work card in Conduit, which reads "[Open W7](…)": the rule asks
-    for it as written, and this holds it when a model doesn't. Desktop's
-    @session reference goes after it when the bot left it out; one it wrote
-    stays. A link to any other chat stays as written."""
     if not isinstance(text, str) or "conduit://session/" not in text:
         return None
     store = _store(home)
     if store is None:
         return None
-    profile = work_broker.profile_of(home or _home())
-    out: list[str] = []
-    last = 0
-    changed = False
-    for match in _APP_LINK.finditer(text):
-        written_id = unquote(match.group(2))
-        # Desktop's reference the bot wrote after the link, if any.
-        near = _WRITTEN_REF.match(text, match.end())
-        near_id = near.group(2).rstrip(".:-") if near is not None else ""
-        try:
-            work = store.by_session(written_id)
-            if work is None:
-                # An id no chat of this bot's has, under a label naming one of its workstreams: the bot copied
-                # the link wrong (Furina's W32 link lost 16 characters from the middle of its id, 2026-11-29),
-                # so it opens nothing. The ref the label names is the workstream it meant.
-                # A link to another bot's chat (its profile in the query, or in the @session reference written
-                # with the link's id, notifier#1164) is that bot's, never this one's W3.
-                named = _LINK_REF.match(match.group(1))
-                linked = _LINK_PROFILE.search(match.group(0))
-                other = unquote(linked.group(1)) if linked is not None else (
-                    near.group(1) if near is not None and near_id == written_id else None)
-                theirs = other is not None and other != profile
-                work = store.get(named.group(1)) if named and not theirs else None
-        except (sqlite3.Error, OSError):
-            return None
-        if work is None or not work.session_id:
-            continue
-        full = _link(work.ref, work.session_id, (work.executor or {}).get("bot") or profile)
-        link, desktop, reference = full.partition(" @session:")
-        # Only a reference to this workstream counts: another chat's stays, and this one's still goes after the link.
-        # One the bot wrote with the link's own wrong id goes, replaced by the right one.
-        written = near_id == work.session_id
-        wrong = near is not None and near_id == written_id != work.session_id
-        mended = link + (desktop + reference if desktop and not written else "")
-        end = match.end()
-        if wrong and desktop:
-            # Written again in its place, after what the bot put between them ("— @session:…", "(@session:…").
-            between = near.group(0)[:near.group(0).index("@session:")]
-            mended = link + (between or " ") + "@session:" + reference
-            end = near.start(2) + len(near_id)
-        elif wrong:
-            # No reference to put back: the wrong one goes, with the bracket the bot closed it in
-            # ("(@session:bad)"), so none is left dangling (notifier#1164).
-            end = near.start(2) + len(near_id)
-            if "(" in near.group(0)[:near.group(0).index("@session:")] and text.startswith(")", end):
-                end += 1
-        if mended != text[match.start():end]:
-            out.append(text[last:match.start()] + mended)
-            last = end
-            changed = True
-    return "".join(out) + text[last:] if changed else None
+    return work_links.mend_links(text, store, work_broker.profile_of(store.home))
 
 
 def _list(store: work_store.Store, args: dict) -> dict:
@@ -2653,30 +2563,6 @@ def _read(home: Path, work: work_store.Work, transcript: bool) -> dict:
     return out
 
 
-def _messages(home: Path, session_id: str) -> list[dict]:
-    try:
-        db = hermes_store.open_store(home)
-    except Exception:  # noqa: BLE001 — no session store here
-        return []
-    try:
-        rows = db.get_messages(session_id) or []
-    except Exception:  # noqa: BLE001
-        logger.debug("conduit_push: couldn't read a workstream's messages", exc_info=True)
-        rows = []
-    finally:
-        try:
-            db.close()
-        except Exception:  # noqa: BLE001
-            pass
-    shown = []
-    for row in rows:
-        role = row.get("role") if isinstance(row, dict) else None
-        content = row.get("content") if isinstance(row, dict) else None
-        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-            shown.append({"role": role, "text": _cut(content, READ_MESSAGE_CHARS)})
-    return shown[-READ_MESSAGES:]
-
-
 def _sweep(home: Path, store: work_store.Store, broker: Optional[work_broker.Broker] = None) -> None:
     """Once per process: work that says it's running on a session this
     process doesn't have was stopped by a restart. It's marked interrupted
@@ -3266,75 +3152,6 @@ def _replay_one(home: Path, store: work_store.Store, broker: Optional[work_broke
                     "still needed.", kind="call" if work.coordinator and _call_of(work) else "work")
         return
     store.outbox_done(row["id"], "dropped")  # a start (its row says how it went) or a whole update
-
-
-def _asked_in(home: Path, session_id: str) -> Optional[bool]:
-    """Whether the session holds any message from the user; None when that
-    can't be read."""
-    import sqlite3
-
-    path = Path(home) / "state.db"
-    if not session_id or not path.exists():
-        return None
-    try:
-        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    except sqlite3.Error:
-        return None
-    try:
-        row = db.execute("SELECT 1 FROM messages WHERE session_id = ? AND role = 'user' LIMIT 1",
-                         (session_id,)).fetchone()
-    except sqlite3.Error:
-        return None
-    finally:
-        db.close()
-    return row is not None
-
-
-def _in_transcript(home: Path, session_id: str, text: str) -> bool:
-    """Whether this message is in the session's transcript, as its own
-    message or inside one: Hermes joins what's steered into a turn into one
-    row, in its own wrapper, and what's queued behind a turn into one
-    message (seen on v0.23.0). The copy Hermes keeps of a message while it
-    waits in the queue is inactive, and isn't the turn that ran with it.
-    Only a whole part counts: a longer message that starts with the same
-    words is another message."""
-    import sqlite3
-
-    path = Path(home) / "state.db"
-    if not path.exists() or not text:
-        return False
-    try:
-        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    except sqlite3.Error:
-        return False
-    try:
-        active = "AND active = 1 " if any(row[1] == "active" for row in db.execute("PRAGMA table_info(messages)")) else ""
-        rows = db.execute(f"SELECT content FROM messages WHERE session_id = ? AND role = 'user' {active}"
-                          "AND instr(content, ?) > 0 ORDER BY rowid DESC LIMIT 500", (session_id, text)).fetchall()
-    except sqlite3.Error:
-        return False
-    finally:
-        db.close()
-    return any(_whole_part(row[0], text) for row in rows)
-
-
-def _whole_part(content, text: str) -> bool:
-    """Whether the message is a whole part of this saved row, not the start
-    of a longer message that begins with the same words. Queued messages
-    are joined by a blank line, so there the part ends at one or at the
-    row's end; what's steered in is joined line to line inside Hermes'
-    wrapper, so there a line's end is enough."""
-    if not isinstance(content, str):
-        return False
-    steered = content.startswith("[OUT-OF-BAND")
-    at = content.find(text)
-    while at >= 0:
-        end = at + len(text)
-        after = content[end:end + 2]
-        if (at == 0 or content[at - 1] == "\n") and (not after or after == "\n\n" or (steered and after[0] == "\n")):
-            return True
-        at = content.find(text, at + 1)
-    return False
 
 
 _shutting_down = threading.Event()
