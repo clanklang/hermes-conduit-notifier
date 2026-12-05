@@ -214,7 +214,8 @@ def test_a_message_with_no_page_tells_the_turn_the_browser_is_there(listener):
 
 
 def _plugin_module(name: str) -> Any:
-    spec = importlib.util.spec_from_file_location(f"conduit_push_upstream_{name}", ROOT / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(
+        f"conduit_push_upstream_{name}", ROOT / "conduit" / "chats" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -458,4 +459,3 @@ def test_a_press_with_nothing_named_tells_the_bot_how_to_press_a_key_on_the_page
     assert told and "press needs a ref" in told[0], _tool_results('"key": "End"')
     assert 'give selector \\"body\\"' in told[0] or 'give selector "body"' in told[0], told
     assert "allow_shortcut" in told[0], told
-
