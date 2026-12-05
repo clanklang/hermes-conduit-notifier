@@ -16,7 +16,7 @@ REMOTE_ROOM = "room_" + "0123456789abcdef" * 2
 
 
 def _load(name="conduit_room_memory"):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "room_memory.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "rooms" / "room_memory.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

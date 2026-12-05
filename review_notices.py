@@ -103,10 +103,10 @@ ROOM_MEMORY_MODULE = "conduit_push_room_memory"
 
 
 def _room_memory() -> Any:
-    """room_memory.py: the plugin's own, or loaded by path beside this file
+    """room_memory.py: the plugin's own, or loaded by path from the checkout
     when this module was."""
     try:
-        from . import room_memory
+        from .conduit.rooms import room_memory
 
         return room_memory
     except ImportError:
@@ -114,7 +114,7 @@ def _room_memory() -> Any:
     module = sys.modules.get(ROOM_MEMORY_MODULE)
     if module is None:
         spec = importlib.util.spec_from_file_location(ROOM_MEMORY_MODULE,
-                                                      Path(__file__).resolve().with_name("room_memory.py"))
+                                                      Path(__file__).resolve().parent / "conduit" / "rooms" / "room_memory.py")
         if spec is None or spec.loader is None:
             raise ImportError("room_memory.py is missing")
         module = importlib.util.module_from_spec(spec)
