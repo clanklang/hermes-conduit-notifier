@@ -1364,8 +1364,7 @@ def _lifted(turn: RoomTurn | None, home: Path | None, fresh: bool = False) -> Ro
 
 def _own_inputs(home: Path) -> tuple:
     """links.json's and rooms.json's size and time: a write to either changes them."""
-    from ... import room_invites  # ty: ignore[import-not-found]
-    from . import room_identity, room_links
+    from . import room_identity, room_invites, room_links
 
     root = room_identity.root_home(home)
 
@@ -1405,9 +1404,11 @@ _UNREAD = object()
 
 
 def _own_only(turn: RoomTurn, home: Path, members: Any = _UNREAD) -> bool:
-    # room_invites imports far more than the rules need
-    from ... import room_invites  # ty: ignore[import-not-found]
-    from . import room_identity, room_links
+    from . import (  # room_invites imports far more than the rules need
+        room_identity,
+        room_invites,
+        room_links,
+    )
 
     root = room_identity.root_home(home)
     own = room_links.own_links(root)
@@ -1452,7 +1453,7 @@ def _own_guest_room(root: Path, room_id: str, own: frozenset[str]) -> bool:
     """A member's Hermes knows the room by the invite it joined it from: its home's Link, and the other people
     invited, by name. Only a room with no one else invited is the owner's own; one with a third Hermes, even
     another of the owner's, keeps the rules here (its names say nothing of whose it is)."""
-    from ... import room_invites  # ty: ignore[import-not-found]
+    from . import room_invites
 
     invites = [
         invite
@@ -1467,9 +1468,11 @@ def _own_guest_room(root: Path, room_id: str, own: frozenset[str]) -> bool:
 def _just_me_links(room_id: str, home: Path) -> tuple[str, ...] | None:
     """The Links of the people in a started room this Hermes hosts with no agents ("Just me"); None when
     rooms.json can't be read, which counts as someone being there, so the owner's rules hold rather than lapse."""
-    # room_invites imports far more than the rules need
-    from ... import room_invites  # ty: ignore[import-not-found]
-    from . import room_copies, room_identity
+    from . import (  # room_invites imports far more than the rules need
+        room_copies,
+        room_identity,
+        room_invites,
+    )
 
     try:
         draft = room_invites.Store(room_identity.root_home(home)).read()["drafts"].get(room_id)
@@ -1484,9 +1487,11 @@ def _just_me_links(room_id: str, home: Path) -> tuple[str, ...] | None:
 def _just_me_in(room_id: str, home: Path) -> bool:
     """Whether a started room this Hermes hosts has someone in it with no agents ("Just me"). A rooms.json that
     can't be read counts as someone being there, so the owner's rules hold rather than lapse."""
-    # room_invites imports far more than the rules need
-    from ... import room_invites  # ty: ignore[import-not-found]
-    from . import room_copies, room_identity
+    from . import (  # room_invites imports far more than the rules need
+        room_copies,
+        room_identity,
+        room_invites,
+    )
 
     try:
         draft = room_invites.Store(room_identity.root_home(home)).read()["drafts"].get(room_id)

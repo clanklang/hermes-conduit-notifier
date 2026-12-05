@@ -66,7 +66,7 @@ class OwnBots:
 
     def local(self) -> list[dict[str, Any]]:
         """This Hermes' bots as the other side lists them."""
-        from ... import room_invites  # ty: ignore[import-not-found]
+        from . import room_invites
 
         bots = []
         for profile in self.rooms._profiles():
@@ -275,7 +275,7 @@ class OwnBots:
                 room_id,
             )
             return False
-        from ... import room_invites  # ty: ignore[import-not-found]
+        from . import room_invites
 
         mine = set(self.rooms._profiles())
         agents = [
@@ -380,7 +380,7 @@ def _empty() -> dict[str, Any]:
 
 def _bots_from(body: Any) -> list[dict[str, Any]] | None:
     """A room.bots' bots, or None when it isn't one."""
-    from ... import room_invites  # ty: ignore[import-not-found]
+    from . import room_invites
 
     if (
         not isinstance(body, dict)
@@ -411,7 +411,7 @@ def _bots_from(body: Any) -> list[dict[str, Any]] | None:
 
 def _bring_from(body: Any) -> dict[str, Any] | None:
     """A room.bring's room and profiles, or None when it isn't one."""
-    from ... import room_invites  # ty: ignore[import-not-found]
+    from . import room_invites
 
     if (
         not isinstance(body, dict)
