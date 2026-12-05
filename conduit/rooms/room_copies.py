@@ -693,7 +693,7 @@ def path(root: Any) -> Path:
 
 def copies(root: Any) -> list[dict[str, Any]]:
     """Each room hosted elsewhere this installation has a copy of, the one that changed last first."""
-    from ... import room_invites  # ty: ignore[import-not-found]
+    from . import room_invites
 
     invites = room_invites.Store(root).read()["invites"]
     shown = []
@@ -829,7 +829,7 @@ def forget(root: Any, room_id: Any) -> dict[str, Any]:
     """Deletes this installation's copy of a room that's over for it, and what its owner posted there. A room its
     agents are still in is refused (its posts frame their turns: leave first), and so is one this installation
     hosts, whose posts are the home's record of who wrote what."""
-    from ... import room_invites  # ty: ignore[import-not-found]
+    from . import room_invites
 
     if not isinstance(room_id, str) or not room_id:
         raise CopiesError("bad_room", "Name the room")
