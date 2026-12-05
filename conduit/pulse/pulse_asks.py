@@ -103,7 +103,7 @@ def due_for(when: Any, *, now: float, zone: Any) -> tuple[str, float, float]:
     comes). A day is that day's midnight in ``zone`` and comes at
     REMIND_HOUR; a time comes then; epoch seconds are that moment. None
     or "" is tomorrow at REMIND_HOUR."""
-    from ... import pulse_followup as followup  # ty: ignore[import-not-found]
+    from . import pulse_followup as followup
 
     local = datetime.fromtimestamp(now, zone)
     if isinstance(when, (int, float)) and not isinstance(when, bool):
@@ -140,7 +140,7 @@ def add(pulse_store: Any, home: Path, *, what: Any, when: Any = None, source: st
     """Keeps it and answers {"id", "text", "due", "due_at", "at"}: ``at``
     is when it comes. ``chat_id`` (in ``profile``) and ``message_id`` are
     where the user asked, ``evidence`` their words; none for the screen."""
-    from ... import pulse, pulse_followup as followup  # ty: ignore[import-not-found]
+    from . import pulse, pulse_followup as followup
 
     text = re.sub(r"\s+", " ", what).strip() if isinstance(what, str) else ""
     if not text or len(text) > TEXT_LIMIT:
@@ -208,7 +208,7 @@ def _asked_row(home: Path, chat_id: str) -> tuple[int, str]:
 
 def handle(args: Any, *, session_id: Any = None, is_child: Callable[[Any], bool] = lambda _: False,
            home: Optional[Path] = None, now: Optional[float] = None, zone: Any = None) -> str:
-    from ... import pulse  # ty: ignore[import-not-found]
+    from . import pulse
 
     try:
         args = args if isinstance(args, dict) else {}

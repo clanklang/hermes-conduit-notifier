@@ -3,6 +3,7 @@
 a delegated child as its parent; who holds it now is kept apart from who
 used it last; a workstream refused the screen hears when it's free; and a
 workstream that needs the user on the screen says so on its card."""
+import importlib
 import sys
 import time
 
@@ -379,7 +380,7 @@ def test_a_chat_continues_another_only_through_compactions(tmp_path):
 
 
 def test_windows_never_probes_a_holder_with_os_kill(monkeypatch):
-    pulse_evidence = sys.modules["conduit_push.pulse_evidence"]
+    pulse_evidence = importlib.import_module("conduit_push.pulse_evidence")
 
     def killed(*_):
         raise AssertionError("os.kill(pid, 0) ends the process on Windows")
