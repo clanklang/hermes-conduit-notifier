@@ -718,7 +718,11 @@ def test_a_page_that_failed_after_its_events_were_kept_still_says_who_posted(pos
     post(posts, "mona", room_id, "Hi from Mona")
     mona_seq = posts.log.rooms[room_id][-1]["seq"]
     # The copy's own row can't be written once the page's events are kept: its posts are kept first.
-    monkeypatch.setattr(copies_module, "_TABLE", "CREATE TABLE broken (")
+    receiver = _load(
+        f"{copies_module.__package__}.copies_receive",
+        ROOT / "conduit" / "rooms" / "copies_receive.py",
+    )
+    monkeypatch.setattr(receiver, "_TABLE", "CREATE TABLE broken (")
 
     posts.furina.pass_once()
 
