@@ -6416,9 +6416,7 @@ def test_turning_approvals_back_on_stops_reopening_once_its_time_is_up(home, her
         clock[0] += work.END_BYPASS_BUDGET_S + 1  # this reopen used the whole budget
         return real(self, session_id)
 
-    monkeypatch.setattr(work, "time", types.SimpleNamespace(**{name: getattr(__import__("time"), name) for name in
-                                                                 ("time", "sleep", "monotonic")}))
-    monkeypatch.setattr(work.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(work.work_approvals, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(work.work_broker.Broker, "end_bypass", slow)
     hermes.calls.clear()
     store.set_workstream_approvals("ask")
