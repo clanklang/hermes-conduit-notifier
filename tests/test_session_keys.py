@@ -28,7 +28,7 @@ def _load(name, path):
     return module
 
 
-calls_store = _load("conduit_calls_store_session_keys", ROOT / "calls_store.py")
+calls_store = importlib.import_module("conduit_push.conduit.calls.calls_store")
 present_store = _load("conduit_present_store_session_keys", ROOT / "present_store.py")
 settings_store = _load("conduit_settings_store_session_keys", ROOT / "settings_store.py")
 

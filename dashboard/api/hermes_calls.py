@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import os
 import re
 import threading
-from typing import Any, Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import HTTPException, Request, Response
 
@@ -25,8 +24,7 @@ router = core.router
 # plugin's turn-end hooks (agent process) fire it once that session's turn
 # ends, and send the call request through the push relay. The watches and the per-profile call
 # settings live in the profile's conduit-calls.json, shared with the hooks
-# through calls_store.py (loaded by path: this module can't import the plugin
-# package). (hermes-conduit designs/hermes-calls-you-449.md)
+# through conduit/calls/calls_store.py. (hermes-conduit designs/hermes-calls-you-449.md)
 #
 # A call the user declines or doesn't answer comes back here from Conduit as
 # an outcome; the next turn of its chat tells Hermes (calls.outcome_note).
@@ -40,22 +38,8 @@ _calls_limiter = core._MintLimiter(CALLS_LIMIT, CALLS_WINDOW_S, message="Too man
 # of its own, so its polling never leaves a watch, presence or outcome a 429.
 RINGS_LIMIT = 60
 _rings_limiter = core._MintLimiter(RINGS_LIMIT, CALLS_WINDOW_S, message="Too many ring requests; try again shortly")
-_calls_store_module: Any = None
-
-
 def _calls_store() -> Any:
-    """calls_store.py in the plugin's folder, loaded once."""
-    global _calls_store_module
-    with core._calls_store_lock:
-        if _calls_store_module is None:
-            path = os.path.join(core._plugin_root(), "calls_store.py")
-            spec = importlib.util.spec_from_file_location("conduit_push_dashboard_calls_store", path)
-            if spec is None or spec.loader is None:
-                raise core.TokenError(501, "This plugin install is missing calls_store.py; update the plugin")
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            _calls_store_module = module
-        return _calls_store_module
+    return core._plugin_package_module("conduit.calls.calls_store")
 
 
 # Conduit and the desktop tell this refusal from calls being off by "paired".
@@ -68,7 +52,7 @@ def _can_ring(store: Any) -> bool:
     return core._load_pairing_state(core._pairing_state_path()) is not None or store.computer_known()
 
 
-def calls_status() -> Dict[str, Any]:
+def calls_status() -> dict[str, Any]:
     module = _calls_store()
     store = module.CallStore(core._calls_home())
     return {
@@ -83,7 +67,7 @@ def calls_status() -> Dict[str, Any]:
     }
 
 
-def call_rings(after: Optional[float]) -> Dict[str, Any]:
+def call_rings(after: float | None) -> dict[str, Any]:
     store = _calls_store().CallStore(core._calls_home())
     store.note_computer()
     # With no iPhone paired, nothing else reports a miss: the computer that
@@ -91,7 +75,7 @@ def call_rings(after: Optional[float]) -> Dict[str, Any]:
     return {**store.rings(after), "paired": core._load_pairing_state(core._pairing_state_path()) is not None}
 
 
-def update_call_settings(body: Any) -> Dict[str, Any]:
+def update_call_settings(body: Any) -> dict[str, Any]:
     if not isinstance(body, dict) or not isinstance(body.get("settings"), dict):
         raise core.TokenError(400, "Expected a JSON object with settings")
     store = _calls_store().CallStore(core._calls_home())
@@ -101,7 +85,7 @@ def update_call_settings(body: Any) -> Dict[str, Any]:
         raise core.TokenError(400, str(exc))
 
 
-def add_call_watch(body: Any) -> Dict[str, Any]:
+def add_call_watch(body: Any) -> dict[str, Any]:
     """Watches a job for the user's call, held for ``hold_s`` seconds.
     ``status`` is ``watching``, or ``ended`` (with ``outcome``) when the
     job's turn ended within the last ``ended_within_s`` seconds: Conduit then
@@ -123,7 +107,7 @@ def add_call_watch(body: Any) -> Dict[str, Any]:
         raise core.TokenError(400, reason)
 
 
-def hold_call_watch(watch_id: str, body: Any) -> Dict[str, Any]:
+def hold_call_watch(watch_id: str, body: Any) -> dict[str, Any]:
     """Renews a watch's hold (``hold_s`` > 0) or releases it (0). Releasing
     one whose job ended during the hold answers ``ended``."""
     if not _CALL_WATCH_ID.match(watch_id):
@@ -136,13 +120,13 @@ def hold_call_watch(watch_id: str, body: Any) -> Dict[str, Any]:
         raise core.TokenError(400, str(exc))
 
 
-def remove_call_watch(watch_id: str) -> Dict[str, Any]:
+def remove_call_watch(watch_id: str) -> dict[str, Any]:
     if not _CALL_WATCH_ID.match(watch_id):
         raise core.TokenError(400, "Unknown watch id")
     return {"removed": _calls_store().CallStore(core._calls_home()).remove_watch(watch_id)}
 
 
-def set_call_presence(body: Any) -> Dict[str, Any]:
+def set_call_presence(body: Any) -> dict[str, Any]:
     """The user is in a Live Voice call for ``hold_s`` more seconds (Conduit
     renews it during the call), or not (0): nothing rings meanwhile."""
     if not isinstance(body, dict):
@@ -156,7 +140,7 @@ def set_call_presence(body: Any) -> Dict[str, Any]:
         raise core.TokenError(400, str(exc))
 
 
-def record_call_outcome(body: Any) -> Dict[str, Any]:
+def record_call_outcome(body: Any) -> dict[str, Any]:
     """The user declined a call from Hermes, or didn't answer it: the next
     turn of its chat hears so."""
     if not isinstance(body, dict):
@@ -172,7 +156,7 @@ def record_call_outcome(body: Any) -> Dict[str, Any]:
         raise core.TokenError(400, str(exc))
 
 
-def call_waiting(session_id: Any) -> Dict[str, Any]:
+def call_waiting(session_id: Any) -> dict[str, Any]:
     """What Hermes waits on in a chat a call is about (a question batch's
     choices, an approval's command and description), for a call answered
     with no chat open: the Apple Watch's. Kept only while alert calls are
@@ -182,7 +166,7 @@ def call_waiting(session_id: Any) -> Dict[str, Any]:
     return {"waiting": _calls_store().CallStore(core._calls_home()).waiting_for(session_id)}
 
 
-def answer_call_waiting(body: Any) -> Dict[str, Any]:
+def answer_call_waiting(body: Any) -> dict[str, Any]:
     """The user's spoken answer, on a call from Hermes, to what Hermes waits
     on in its chat: a question's ``answer`` (a choice's number or label, "the
     recommended one", their own words, or "skip" to leave it blank) for
@@ -196,7 +180,7 @@ def answer_call_waiting(body: Any) -> Dict[str, Any]:
     return _approval_delivered(store, _answer_waiting(store, body))
 
 
-def _answer_waiting(store: Any, body: Any) -> Dict[str, Any]:
+def _answer_waiting(store: Any, body: Any) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise core.TokenError(400, "Expected a JSON object")
     try:
@@ -228,7 +212,7 @@ _APPROVAL_NOT_DELIVERED = {
 _APPROVAL_DELIVERY_WAITS = threading.BoundedSemaphore(2)
 
 
-def _approval_delivered(store: Any, result: Dict[str, Any]) -> Dict[str, Any]:
+def _approval_delivered(store: Any, result: dict[str, Any]) -> dict[str, Any]:
     """``answer_waiting``'s result, with an approval's answer as it fared:
     the call says it went only when Hermes took it."""
     answer_id = result.pop("answer_id", None)
@@ -247,7 +231,7 @@ def _approval_delivered(store: Any, result: Dict[str, Any]) -> Dict[str, Any]:
     return _approval_outcome(result, fared)
 
 
-async def _approval_delivered_async(store: Any, result: Dict[str, Any]) -> Dict[str, Any]:
+async def _approval_delivered_async(store: Any, result: dict[str, Any]) -> dict[str, Any]:
     """_approval_delivered for a route: it waits on the event loop, holding
     no worker meanwhile."""
     answer_id = result.pop("answer_id", None)
@@ -266,15 +250,15 @@ async def _approval_delivered_async(store: Any, result: Dict[str, Any]) -> Dict[
     return _approval_outcome(result, fared)
 
 
-def _approval_outcome(result: Dict[str, Any], fared: str) -> Dict[str, Any]:
+def _approval_outcome(result: dict[str, Any], fared: str) -> dict[str, Any]:
     if fared == "resolved":
         return result
     status, message = _APPROVAL_NOT_DELIVERED.get(fared, _APPROVAL_NOT_DELIVERED["missed"])
     return {"status": status, "message": message.format(done="approved" if result.get("choice") == "once" else "denied")}
 
 
-async def _calls_route(profile: Optional[str], response: Response, fn: Callable[[], Dict[str, Any]],
-                       route: str, limiter: Any = None) -> Dict[str, Any]:
+async def _calls_route(profile: str | None, response: Response, fn: Callable[[], dict[str, Any]],
+                       route: str, limiter: Any = None) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
         return {"ok": True, **(await core._run_scoped(profile, core._limited(limiter or _calls_limiter, profile, fn)))}
@@ -288,43 +272,43 @@ async def _calls_route(profile: Optional[str], response: Response, fn: Callable[
 
 
 @router.get("/calls")
-async def get_calls(response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def get_calls(response: Response, profile: str | None = None) -> dict[str, Any]:
     return await _calls_route(profile, response, calls_status, "status")
 
 
 @router.put("/calls")
-async def put_calls(request: Request, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def put_calls(request: Request, response: Response, profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     return await _calls_route(profile, response, lambda: update_call_settings(body), "settings")
 
 
 @router.post("/calls/watches")
-async def post_call_watch(request: Request, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def post_call_watch(request: Request, response: Response, profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     return await _calls_route(profile, response, lambda: add_call_watch(body), "watch")
 
 
 @router.put("/calls/watches/{watch_id}")
 async def put_call_watch(watch_id: str, request: Request, response: Response,
-                         profile: Optional[str] = None) -> Dict[str, Any]:
+                         profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     return await _calls_route(profile, response, lambda: hold_call_watch(watch_id, body), "watch")
 
 
 @router.delete("/calls/watches/{watch_id}")
-async def delete_call_watch(watch_id: str, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def delete_call_watch(watch_id: str, response: Response, profile: str | None = None) -> dict[str, Any]:
     return await _calls_route(profile, response, lambda: remove_call_watch(watch_id), "watch")
 
 
 @router.put("/calls/presence")
-async def put_call_presence(request: Request, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def put_call_presence(request: Request, response: Response, profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     return await _calls_route(profile, response, lambda: set_call_presence(body), "presence")
 
 
 @router.get("/calls/rings")
-async def get_call_rings(response: Response, after: Optional[float] = None,
-                         profile: Optional[str] = None) -> Dict[str, Any]:
+async def get_call_rings(response: Response, after: float | None = None,
+                         profile: str | None = None) -> dict[str, Any]:
     """The calls that just went out, for Conduit on a computer to ring too:
     those after ``after`` (the ``now`` of its last answer), kept for
     calls_store.RING_TTL_S seconds, and those settled since (answered on
@@ -333,18 +317,18 @@ async def get_call_rings(response: Response, after: Optional[float] = None,
 
 
 @router.get("/calls/waiting")
-async def get_call_waiting(response: Response, session_id: Optional[str] = None,
-                           profile: Optional[str] = None) -> Dict[str, Any]:
+async def get_call_waiting(response: Response, session_id: str | None = None,
+                           profile: str | None = None) -> dict[str, Any]:
     return await _calls_route(profile, response, lambda: call_waiting(session_id), "waiting")
 
 
 @router.post("/calls/waiting/answer")
 async def post_call_waiting_answer(request: Request, response: Response,
-                                   profile: Optional[str] = None) -> Dict[str, Any]:
+                                   profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     stores: list = []
 
-    def answer() -> Dict[str, Any]:
+    def answer() -> dict[str, Any]:
         stores.append(_calls_store().CallStore(core._calls_home()))
         return _answer_waiting(stores[0], body)
 
@@ -358,6 +342,6 @@ async def post_call_waiting_answer(request: Request, response: Response,
 
 
 @router.post("/calls/outcomes")
-async def post_call_outcome(request: Request, response: Response, profile: Optional[str] = None) -> Dict[str, Any]:
+async def post_call_outcome(request: Request, response: Response, profile: str | None = None) -> dict[str, Any]:
     body = await core._read_json_body(request, CALLS_MAX_BODY_BYTES)
     return await _calls_route(profile, response, lambda: record_call_outcome(body), "outcome")

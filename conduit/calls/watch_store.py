@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from ... import cron_store  # ty: ignore[import-not-found]
-from ...calls_store import _exclusive  # ty: ignore[import-not-found]
 from . import call_watches
+from .calls_store import _exclusive
 from .watch_schema import PROMPT_VERSION, STALE_S
 from .watch_text import in_hours
 

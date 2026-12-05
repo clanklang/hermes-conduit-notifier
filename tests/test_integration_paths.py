@@ -81,7 +81,7 @@ def test_work_shim_uses_packaged_module(name: str) -> None:
     assert legacy is packaged
 
 
-@pytest.mark.parametrize("name", ["call_tool", "call_watches", "calls"])
+@pytest.mark.parametrize("name", ["call_tool", "call_watches", "calls", "calls_store"])
 def test_calls_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.calls.{name}")
     legacy = importlib.import_module(f"conduit_push.{name}")
