@@ -1,173 +1,64 @@
-"""The member's side of the bridge, for Linked Rooms (designs/cross-owner-agents, N4a).
+"""Replay a linked room home's requests on the member's Hermes.
 
-A home linked with this installation (room_links.py) sends its Hermes'
-requests for this installation's agents as roomlink.request envelopes.
-This side replays each to this Hermes' own runs API with the request's
-HermesRoom grant, answers with a roomlink.response, and watches each run
-it admitted, sending its status as roomlink.status when it changes and
-every minute while it runs. The owner's choices for the room
-(room_choices.py) apply here, on the owner's host: an agent that only
-listens, or one that waits to be asked and wasn't, gets a "(pass)" run
-with no model call, and one past its daily limit sits out the day.
-
-Only what Hermes' client reads goes back: a run's id and status, its final
-reply, the room catalog, a refreshed grant. Approvals stay with the
-agent's owner, Hermes' error text and a failure's details stay on this
-host, and nothing is answered for a request older than the home waits.
-The bindings, and the runs it watches with their grants, are in
-bridge.json (room_bridge.py), so a restart picks the watching up.
+Room choices apply on the member's host. Approvals and raw Hermes errors
+stay with the member's owner. Persisted bindings and run grants let a
+restarted member resume watching runs.
 """
 
 from __future__ import annotations
 
 import hashlib
-import http.client
-import json
 import logging
-import re
 import threading
 import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from . import room_bridge, room_choices, room_files_link, room_links, room_rules
+from .bridge_member_api import API_TIMEOUT_S as API_TIMEOUT_S
+from .bridge_member_api import MAX_ANSWER_BYTES as MAX_ANSWER_BYTES
+from .bridge_member_api import MAX_REFUSAL_BYTES as MAX_REFUSAL_BYTES
+from .bridge_member_api import LocalAPI
+from .bridge_member_protocol import NOTICE as NOTICE
+from .bridge_member_protocol import PASS as PASS
+from .bridge_member_protocol import REFUSED as REFUSED
+from .bridge_member_protocol import _error, _key_of, _pass_id, _passed, _refused
+from .bridge_member_protocol import asked as asked
+from .bridge_member_protocol import bind as bind
+from .bridge_member_protocol import unbind as unbind
+from .bridge_member_runs import CAP_S as CAP_S
+from .bridge_member_runs import CAPPED as CAPPED
+from .bridge_member_runs import FAILED as FAILED
+from .bridge_member_runs import HEARTBEAT_S as HEARTBEAT_S
+from .bridge_member_runs import KEPT_S as KEPT_S
+from .bridge_member_runs import KEY_REFUSED as KEY_REFUSED
+from .bridge_member_runs import MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES
+from .bridge_member_runs import OUT_OF_CREDIT as OUT_OF_CREDIT
+from .bridge_member_runs import RATE_LIMITED as RATE_LIMITED
+from .bridge_member_runs import RESTARTED as RESTARTED
+from .bridge_member_runs import STOPPED as STOPPED
+from .bridge_member_runs import Runs, _day, _shown
 
 logger = logging.getLogger(__name__)
 
 # Requests are answered on their own small pool, so an API server that's
 # slow to answer never holds up the inbox (room_links' loop).
 WORKERS = 4
+
 # The home waits 15 s for an answer (N4b), and Hermes' client asks again at
 # once after a 504: an answer up to twice that late still meets the retry.
 # Anything older the home answered already, and asks again if it still needs
 # to, so a member that was off for hours never runs the turns it missed.
 FRESH_S = 30
-API_TIMEOUT_S = 10.0
-WATCH_EVERY_S = 1.0
-HEARTBEAT_S = 60
-CAP_S = 10 * 60
-KEPT_S = 3600
-MAX_OUTPUT_BYTES = 64 * 1024
-MAX_ANSWER_BYTES = 16 * 1024 * 1024
-MAX_REFUSAL_BYTES = 64 * 1024
-MAX_BACKOFF_S = 300
 
-PASS = "(pass)"
-NOTICE = "I've used all my turns in this room for today, so I'll sit out until tomorrow."
-FAILED = "The turn failed on this agent's Hermes."
-OUT_OF_CREDIT = (
-    "This agent's model provider is out of credit, so it can't answer until its owner tops it up."
-)
-RATE_LIMITED = "This agent's model provider is rate limiting it. Try again in a little while."
-KEY_REFUSED = "This agent's model provider refused its API key."
-CAPPED = "This agent's Hermes stopped the turn after 10 minutes."
-RESTARTED = "This agent's Hermes restarted during the turn."
-STOPPED = "The turn was stopped on this agent's Hermes."
-REFUSED = "This agent's Hermes refused the request."
-_MESSAGES = {
-    "not_found": "This agent's Hermes doesn't take that request from a room.",
-    "room_approval_elsewhere": "This agent's approvals are answered by its owner, on their own Hermes.",
-    "invalid_room_grant": "Room authorization is invalid or expired.",
-    "invalid_room_dispatch": "The dispatch isn't one this agent's Hermes takes from a room.",
-    "member_unavailable": "This agent's Hermes didn't answer.",
-}
+WATCH_EVERY_S = 1.0
+
+MAX_BACKOFF_S = 300
 
 # Applied however old: the home's Stop and revoke mean the same later.
 _ANY_AGE = frozenset({"stop", "revoke"})
-# Hermes' client reads these codes from an invalid_room_dispatch's message
-# (tui_gateway/hosted_room_peer_http._LEGACY_DISPATCH_MESSAGE_CODES): its
-# API server says a grant that doesn't cover the dispatch that way. The
-# message stays on this host, so the code goes as the client would read it.
-_DISPATCH_MESSAGE_CODES = (
-    ("room grant", "invalid_room_grant"),
-    ("capability catalog changed", "room_capability_catalog_changed"),
-    ("execution policy changed", "room_execution_policy_changed"),
-)
-
-# A member's turn prompt, as Hermes builds it
-# (gateway/hosted_room_discussion._build_prompt), and its mention rule
-# (_MENTION_RE, compared casefolded; @all and @everyone mention everyone).
-_OPENING = re.compile(
-    r'\[Discussion: ".*?"\] You are @([A-Za-z0-9][A-Za-z0-9._:-]*), one participant with '
-)
-_NEW = "\n\nNew messages in this thread since your last turn (oldest first):"
-_RULES = "\n\nRules for this Discussion:\n"
-_AUTHOR = re.compile(r"  (?:User \(user\)|@([A-Za-z0-9][A-Za-z0-9._:-]*)): ")
-_MENTION = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._:-]*)", re.IGNORECASE)
-_EVERYONE = frozenset({"all", "everyone"})
-
-
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
-    ) -> None:
-        return None
-
-
-# This Hermes' own API server, never through a proxy.
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)
-
-
-def bind(root: Any, link_id: str, scope: Mapping[str, Any]) -> None:
-    """Lets the Link ``link_id`` carry requests whose grants are for
-    ``scope`` (``home_install_id``, ``room_id``, ``member_id``,
-    ``target_profile``): N5 binds it when this installation's agent joins a
-    room over the Link. ValueError for what isn't a scope or a Link's id."""
-    checked = room_bridge.checked_scope(scope)
-    if checked is None:
-        raise ValueError("That isn't a room grant's scope")
-    if not room_links._is_id(link_id):
-        raise ValueError("That isn't a Link's id")
-    with room_bridge.Store(root).update() as state:
-        scopes = state["member"]["bindings"].setdefault(link_id, [])
-        if checked not in scopes:
-            scopes.append(checked)
-
-
-def unbind(root: Any, link_id: str, scope: Mapping[str, Any] | None = None) -> None:
-    """Ends one of the Link's bindings, or all of them with no ``scope``."""
-    with room_bridge.Store(root).update() as state:
-        bindings = state["member"]["bindings"]
-        kept = (
-            []
-            if scope is None
-            else [bound for bound in bindings.get(link_id, []) if bound != dict(scope)]
-        )
-        if kept:
-            bindings[link_id] = kept
-        else:
-            bindings.pop(link_id, None)
-
-
-def asked(prompt: Any) -> bool | None:
-    """Whether a new message in a room turn's prompt mentions the agent it's
-    for (the agent's own messages aside), by Hermes' mention rule; None for
-    a prompt that isn't one Hermes builds."""
-    if not isinstance(prompt, str):
-        return None
-    opening, start, end = _OPENING.match(prompt), prompt.find(_NEW), prompt.rfind(_RULES)
-    if opening is None or start < 0 or end < start:
-        return None
-    me, section = opening.group(1).casefold(), prompt[start + len(_NEW) : end]
-    if section and not section.startswith("\n"):
-        return None
-    own = False
-    # A message is a line with two spaces and its author; the lines after
-    # it without them are the rest of its text.
-    for line in section.split("\n")[1:]:
-        author = _AUTHOR.match(line)
-        if author is not None:
-            own = author.group(1) is not None and author.group(1).casefold() == me
-            line = line[author.end() :]
-        if not own and any(
-            match.group(1).casefold() in (me, *_EVERYONE) for match in _MENTION.finditer(line)
-        ):
-            return True
-    return False
 
 
 class Member:
@@ -190,7 +81,6 @@ class Member:
         self.root = Path(root)
         self.store = room_bridge.Store(self.root)
         self.send = send if send is not None else room_links.Links(self.root).send
-        self.api_url = api_url if api_url is not None else self._local_api_url
         self.clock = clock
         self.monotonic = monotonic
         self.profile_home = profile_home if profile_home is not None else self._profile_home
@@ -199,10 +89,10 @@ class Member:
             if executor is not None
             else ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="conduit-room-bridge")
         )
-        self.api_timeout = api_timeout
-        self._hermes: Any = None
         self._told: set[tuple[str, str]] = set()
         self._told_lock = threading.Lock()
+        self._api = LocalAPI(self.root, api_url, api_timeout, self._tell_once)
+        self._runs = Runs(self.store, self.clock, self.send, self._call)
 
     # --- Requests -----------------------------------------------------------------
 
@@ -482,7 +372,7 @@ class Member:
             return reply(200, {"run_id": run_id, "status": "completed", "output": run["output"]})
         status, answer = self._call(profile, "GET", f"/v1/runs/{run_id}", grant)
         if status is not None and 200 <= status < 300:
-            shown = self._status_of(
+            shown = self._runs.status_of(
                 profile,
                 grant,
                 run_id,
@@ -518,113 +408,7 @@ class Member:
             self.tick()
 
     def tick(self) -> None:
-        """One look at the runs this side admitted: each one's status read
-        until it ends, a change or a minute's heartbeat sent, a turn past
-        10 minutes stopped, and what ended an hour ago forgotten."""
-        now = self.clock()
-        down: set[str] = set()
-        for run_id, run in self.store.read()["member"]["runs"].items():
-            if run["kind"] != "run":
-                continue
-            if run.get("ended") is None:
-                run = self._look(run_id, run, now)
-            if (
-                run is not None
-                and run["link"] not in down
-                and _due(run, now)
-                and not self._report(run_id, run, now)
-            ):
-                # One refused send a Link a pass: the rest wait for the next.
-                down.add(run["link"])
-        with self.store.update() as state:
-            member = state["member"]
-            member["runs"] = {
-                run_id: run for run_id, run in member["runs"].items() if not _forgotten(run, now)
-            }
-            member["days"] = {
-                day: counts for day, counts in member["days"].items() if day == _day(now)
-            }
-
-    def _look(self, run_id: str, run: dict, now: float) -> dict | None:
-        """Reads the run's status: the run as it is now, or None when it's gone."""
-        profile, grant = run["profile"], run["grant"]
-        status, answer = self._call(profile, "GET", f"/v1/runs/{run_id}", grant)
-        fixed: dict | None = None
-        if status == 404:
-            # The API server lost it: it restarted without its record.
-            fixed = {"status": "interrupted", "error": RESTARTED}
-        elif status is not None and 200 <= status < 300 and answer.get("status") == "unknown":
-            fixed = self._status_of(profile, grant, run_id, answer, home_stopped=False)
-        read = status is not None and 200 <= status < 300 and fixed is None
-        if (
-            fixed is None
-            and now - run["admitted"] >= CAP_S
-            and not (read and answer.get("status") in room_bridge.ENDED)
-        ):
-            self._call(profile, "POST", f"/v1/runs/{run_id}/stop", grant, body={})
-            fixed = {"status": "interrupted", "error": CAPPED}
-        with self.store.update() as state:
-            fresh = state["member"]["runs"].get(run_id)
-            if fresh is not None and fresh.get("ended") is None:
-                # Whether a cancel was the home's is read now: its Stop can
-                # have come while this read was out.
-                shown = (
-                    fixed
-                    if fixed is not None
-                    else (
-                        _shown(answer, home_stopped=fresh.get("home_stopped") is True)
-                        if read
-                        else None
-                    )
-                )
-                if shown is not None:
-                    fresh["shown"] = shown
-                    if shown["status"] in room_bridge.ENDED:
-                        fresh["ended"] = now
-            return None if fresh is None else dict(fresh)
-
-    def _report(self, run_id: str, run: dict, now: float) -> bool:
-        """Sends the run's status: False when the Link didn't take it."""
-        seq = run["seq"] + 1
-        try:
-            self.send(
-                run["link"],
-                room_bridge.STATUS,
-                room_bridge.status_body(run_id, seq, run["shown"]),
-                message_id=f"st.{run_id}.{seq}",
-            )
-        except room_links.LinkError as exc:
-            logger.debug(
-                "Linked Rooms couldn't send a run's status over Link %s (%s)", run["link"], exc.code
-            )
-            return False
-        with self.store.update() as state:
-            fresh = state["member"]["runs"].get(run_id)
-            if fresh is not None and fresh["seq"] < seq:
-                fresh.update(seq=seq, sent=run["shown"], sent_at=now)
-        return True
-
-    def _status_of(
-        self, profile: str, grant: str, run_id: str, answer: dict, *, home_stopped: bool
-    ) -> dict | None:
-        """A status this Hermes read, as the home hears it. A run it reads
-        ``unknown`` (it restarted mid-turn, and holds later turns behind it)
-        is resolved there first, as Hermes' client does."""
-        if answer.get("status") == "unknown":
-            self._call(
-                profile,
-                "POST",
-                f"/v1/runs/{run_id}/resolve-unknown",
-                grant,
-                body={
-                    "admission_id": answer.get("admission_id"),
-                    "execution_generation": answer.get("execution_generation"),
-                },
-            )
-            return {"status": "interrupted", "error": RESTARTED}
-        return _shown(answer, home_stopped=home_stopped)
-
-    # --- This Hermes ----------------------------------------------------------------
+        self._runs.tick()
 
     def _call(
         self,
@@ -636,61 +420,7 @@ class Member:
         key: str | None = None,
         body: dict | None = None,
     ) -> tuple[int | None, dict]:
-        """This Hermes' answer to one request for a room: its status and JSON
-        object, or None and {} when it didn't answer, a 2xx without a JSON
-        object in it included."""
-        try:
-            base = self.api_url(profile)
-        except Exception as exc:
-            self._tell_once(
-                ("api", type(exc).__name__),
-                "Linked Rooms couldn't find this Hermes' API server (%s)",
-                getattr(exc, "code", type(exc).__name__),
-            )
-            return None, {}
-        headers = {"Authorization": f"HermesRoom {grant}", "Accept": "application/json"}
-        data = None
-        if body is not None:
-            data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        if key is not None:
-            headers["Idempotency-Key"] = key
-        try:
-            request = urllib.request.Request(
-                f"{base.rstrip('/')}{path}", data=data, method=method, headers=headers
-            )
-            with _opener.open(request, timeout=self.api_timeout) as answer:
-                status, raw = answer.status, answer.read(MAX_ANSWER_BYTES + 1)
-        except urllib.error.HTTPError as error:
-            status = error.code
-            try:
-                raw = error.read(MAX_REFUSAL_BYTES)
-            except (OSError, http.client.HTTPException):
-                raw = b""
-            finally:
-                error.close()
-        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
-            logger.debug(
-                "Linked Rooms couldn't reach this Hermes' API server (%s)", type(error).__name__
-            )
-            return None, {}
-        if len(raw) > MAX_ANSWER_BYTES:
-            return None, {}
-        try:
-            parsed = json.loads(raw) if raw else None
-        except (ValueError, RecursionError):
-            parsed = None
-        if not isinstance(parsed, dict):
-            # A refusal is one by its status alone; a 2xx is nothing without its answer.
-            return (None, {}) if 200 <= status < 300 else (status, {})
-        return status, parsed
-
-    def _local_api_url(self, profile: str) -> str:
-        from . import room_setup
-
-        if self._hermes is None:
-            self._hermes = room_setup.Hermes.load()
-        return room_setup.local_api_url(self._hermes, self.root, profile)
+        return self._api.call(profile, method, path, grant, key=key, body=body)
 
     def _profile_home(self, profile: str) -> Path:
         # Where Hermes keeps a profile (hermes_cli.profiles.get_profile_dir).
@@ -719,6 +449,7 @@ class Member:
 
 
 _members: dict[str, Member] = {}
+
 _members_lock = threading.Lock()
 
 
@@ -762,125 +493,3 @@ def _watch(member: Member) -> None:
                 backoff,
             )
             time.sleep(backoff)
-
-
-def _key_of(fields: Mapping[str, Any]) -> str | None:
-    """The Idempotency-Key Hermes' client sends with a dispatch."""
-    task_id, generation = fields.get("task_id"), fields.get("execution_generation")
-    if not isinstance(task_id, str) or type(generation) is not int:
-        return None
-    return f"room:{task_id}:{generation}"
-
-
-def _pass_id(link_id: str, key: str) -> str:
-    """A pass or notice run's id: from the Link and the key, so asking again gets the same run."""
-    return "run_" + hashlib.sha256(f"{link_id}\0{key}".encode()).hexdigest()[:32]
-
-
-def _day(now: float) -> str:
-    """The day on this host's clock."""
-    return time.strftime("%Y-%m-%d", time.localtime(now))
-
-
-def _forgotten(run: dict, now: float) -> bool:
-    """Whether a run ended (a pass run, was made) more than KEPT_S ago."""
-    ended = run["at"] if run["kind"] == "pass" else run.get("ended")
-    return ended is not None and now - ended > KEPT_S
-
-
-def _due(run: dict, now: float) -> bool:
-    shown = run.get("shown")
-    if shown is None:
-        return False
-    return shown != run.get("sent") or (
-        shown["status"] in room_bridge.ACTIVE and now - run["sent_at"] >= HEARTBEAT_S
-    )
-
-
-def _shown(answer: Any, *, home_stopped: bool) -> dict | None:
-    """A run's status as the home hears it: a completed run's final reply,
-    a fixed sentence for a run that didn't complete, and nothing about an
-    approval it waits on. The home's own Stop reads ``cancelled``; any other
-    cancel ``interrupted``, which gives the home a reply to settle. None
-    for an answer with no status."""
-    status = answer.get("status") if isinstance(answer, Mapping) else None
-    if not isinstance(status, str) or not status:
-        return None
-    if status == "completed":
-        output = answer.get("output")
-        return {
-            "status": "completed",
-            "output": room_bridge.cut(output if isinstance(output, str) else "", MAX_OUTPUT_BYTES),
-        }
-    if status == "failed":
-        return {"status": "failed", "error": _failure(answer.get("error"))}
-    if status in ("interrupted", "unknown"):
-        # Hermes interrupts a run only when it restarts or shuts down.
-        return {"status": "interrupted", "error": RESTARTED}
-    if status == "cancelled":
-        return (
-            {"status": "cancelled"} if home_stopped else {"status": "interrupted", "error": STOPPED}
-        )
-    # A state this plugin doesn't know is one Hermes' client wouldn't: the
-    # run's still on, until it ends or the cap stops it.
-    return {"status": status if status in room_bridge.ACTIVE else "running"}
-
-
-# What a failed run's error says, read for its kind only: Hermes writes the
-# provider's refusal into it as "HTTP <status>: <the provider's message>"
-# ("HTTP 429: Insufficient balance ..."), and the home hears one of these
-# fixed sentences, never the text. Only an error that starts that way is
-# read, so a traceback quoting a word like "billing" stays a failed turn.
-# Credit comes before rate limits: providers send a spent balance as a 429.
-_PROVIDER_REFUSAL = re.compile(r"\s*http (\d{3})\b:?(.*)", re.I | re.S)
-_OUT_OF_CREDIT = re.compile(
-    r"\binsufficient[ _](balance|credits?|funds|quota)\b|\bout of credits?\b|\bno resource package\b"
-    r"|\brecharge\b|\btop[ -]?up\b|\bbilling\b|\bpayment required\b|\bcredit balance\b"
-    r"|\bexceeded your current quota\b",
-    re.I,
-)
-
-
-def _failure(error: Any) -> str:
-    """The fixed sentence for a failed run's error: why, when it's the model provider's refusal."""
-    found = _PROVIDER_REFUSAL.match(error[:4096]) if isinstance(error, str) else None
-    if found is None:
-        return FAILED
-    status, said = int(found.group(1)), found.group(2)
-    if status == 402 or (status in (400, 403, 429) and _OUT_OF_CREDIT.search(said)):
-        return OUT_OF_CREDIT
-    if status == 401:
-        return KEY_REFUSED
-    if status == 429:
-        return RATE_LIMITED
-    return FAILED
-
-
-def _error(code: str) -> dict:
-    return {"error": {"code": code, "message": _MESSAGES[code]}}
-
-
-def _refused(reply: Callable[..., dict], status: int | None, answer: dict) -> dict:
-    """Hermes' refusal with its status and code, as its client reads them,
-    never its text; anything else, no answer included, is 503, which
-    Hermes' client takes as one it can ask again, never as a turn that
-    wasn't admitted."""
-    if status is None or not 400 <= status < 600:
-        return reply(503, _error("member_unavailable"))
-    error = answer.get("error")
-    code = error.get("code") if isinstance(error, dict) else None
-    if not isinstance(code, str) or not room_bridge.CODE.fullmatch(code):
-        return reply(status, {"error": {"message": REFUSED}})
-    if code == "invalid_room_dispatch" and isinstance(error, dict):
-        message = str(error.get("message") or "").lower()
-        code = next((read for needle, read in _DISPATCH_MESSAGE_CODES if needle in message), code)
-    return reply(status, {"error": {"code": code, "message": REFUSED}})
-
-
-def _passed(
-    reply: Callable[..., dict], status: int | None, answer: dict, names: tuple[str, ...]
-) -> dict:
-    """A 2xx's ``names``, and only those; a refusal as _refused has it."""
-    if status is not None and 200 <= status < 300:
-        return reply(status, {name: answer[name] for name in names if name in answer})
-    return _refused(reply, status, answer)
