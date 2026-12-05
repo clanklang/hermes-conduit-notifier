@@ -30,7 +30,7 @@ def _private_copy(name, path):
     return module
 
 
-client = _private_copy("conduit_push._client_repair_under_test", ROOT / "client.py")
+client = _private_copy("conduit_push.conduit.notifications._client_repair_under_test", ROOT / "conduit" / "notifications" / "client.py")
 cli = _private_copy("conduit_push._cli_repair_under_test", ROOT / "cli.py")
 api = _private_copy("conduit_plugin_api_repair", ROOT / "dashboard" / "plugin_api.py")
 
@@ -167,7 +167,7 @@ def _client_requests(monkeypatch, tmp_path, previous, revoke_error=None):
     path = tmp_path / "conduit-push.json"
     if previous is not None:
         path.write_text(json.dumps(previous))
-    monkeypatch.setattr(client, "state_path", lambda: path)
+    monkeypatch.setattr(client.pairing_state, "state_path", lambda: path)
     calls = []
 
     def request(url, *, method, payload=None, credential="", timeout):

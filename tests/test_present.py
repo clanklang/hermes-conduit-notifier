@@ -38,7 +38,7 @@ def _load(name, path):
 
 store_module = _load("conduit_push.present_store", ROOT / "present_store.py")
 tool = _load("conduit_push.present_tool", ROOT / "present_tool.py")
-events_module = _load("conduit_push.events", ROOT / "events.py")
+events_module = importlib.import_module("conduit_push.events")
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_present", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(_api_spec)
 _api_spec.loader.exec_module(api)

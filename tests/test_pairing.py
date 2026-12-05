@@ -85,7 +85,7 @@ def test_a_named_profile_is_in_the_gateway_name(tmp_path):
 def test_an_unnamed_pairing_takes_the_bots_name(tmp_path, monkeypatch):
     # Not the container's id a Docker host's name is (issue 2540).
     client = api.self_update._plugin_client()
-    titles = importlib.import_module(f"{client.__package__}.session_titles")
+    titles = importlib.import_module(f"{client.__package__.rsplit('.', 2)[0]}.session_titles")
     monkeypatch.setattr(titles, "bot_name", lambda: "Cortana")
     calls = []
     api.pairing.pair_profile({"pairing_code": CODE}, profile="coder", path=tmp_path / "s.json", claim=_recording_claim(calls))
@@ -102,7 +102,7 @@ def test_an_unnamed_pairing_takes_the_bots_name(tmp_path, monkeypatch):
     assert client.default_gateway_name("coder") == "Cortana"
     sent = []
     monkeypatch.setattr(client, "_request", lambda url, **kwargs: sent.append(kwargs["payload"]) or {"credential": "c", "installation_id": "i"})
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "cli-pairing.json")
+    monkeypatch.setattr(client.pairing_state, "state_path", lambda: tmp_path / "cli-pairing.json")
     client.claim_pairing(CODE, relay_url="https://relay.example")
     assert sent[-1]["gateway_name"] == "Cortana"
     client.claim_pairing(CODE, relay_url="https://relay.example", gateway_name="Studio")
@@ -112,7 +112,7 @@ def test_an_unnamed_pairing_takes_the_bots_name(tmp_path, monkeypatch):
 def test_an_unnamed_profile_comes_from_the_dashboards_home(tmp_path, monkeypatch):
     # A dashboard scoped to a named profile names the gateway as the CLI does.
     client = api.self_update._plugin_client()
-    titles = importlib.import_module(f"{client.__package__}.session_titles")
+    titles = importlib.import_module(f"{client.__package__.rsplit('.', 2)[0]}.session_titles")
     monkeypatch.setattr(titles, "bot_name", lambda: "")
     monkeypatch.setattr(titles, "_home", lambda: tmp_path / "profiles" / "work")
     calls = []
@@ -382,7 +382,7 @@ def test_a_relay_naming_plain_http_is_not_saved(tmp_path):
 def test_capabilities_name_this_hermes(monkeypatch, tmp_path):
     # Conduit's default name for a dashboard reached by an IP address.
     client = api.self_update._plugin_client()
-    titles = importlib.import_module(f"{client.__package__}.session_titles")
+    titles = importlib.import_module(f"{client.__package__.rsplit('.', 2)[0]}.session_titles")
     main = tmp_path / ".hermes"
     (main / "profiles" / "coder").mkdir(parents=True)
     monkeypatch.setattr(titles, "_home", lambda: main / "profiles" / "coder")

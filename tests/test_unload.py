@@ -70,11 +70,11 @@ def _ctx(unloads):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    module = _private_copy("conduit_push._client_unload_under_test", ROOT / "client.py")
+    module = _private_copy("conduit_push.conduit.notifications._client_unload_under_test", ROOT / "conduit" / "notifications" / "client.py")
     path = tmp_path / "conduit-push.json"
     path.write_text(json.dumps({"relay_url": "https://relay.example", "credential": "c", "installation_id": "i",
                                 "redact_key": "unload-test-key"}))
-    monkeypatch.setattr(module, "state_path", lambda: path)
+    monkeypatch.setattr(module.pairing_state, "state_path", lambda: path)
     yield module
     module.stop(timeout=1.0)
 
@@ -209,7 +209,7 @@ def test_a_reply_held_for_its_turns_end_is_dropped_with_its_timer(unloaded_plugi
 
 
 def _wire_id(client, n):
-    return client._rekeyed({"event_id": f"response:{n}"}, "unload-test-key")["event_id"]
+    return client.payload._rekeyed({"event_id": f"response:{n}"}, "unload-test-key")["event_id"]
 
 
 def test_the_delivery_worker_drops_the_queue_and_ends(unloaded_plugin, client, monkeypatch):

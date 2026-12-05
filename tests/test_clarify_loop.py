@@ -44,6 +44,9 @@ if "conduit_push" not in sys.modules:
     _pkg = types.ModuleType("conduit_push")
     _pkg.__path__ = [str(ROOT)]
     sys.modules["conduit_push"] = _pkg
+
+from conduit_push.conduit.notifications import state as pairing_state
+
 if "conduit_push.clarify_loop" not in sys.modules:
     _spec = importlib.util.spec_from_file_location("conduit_push.clarify_loop", ROOT / "clarify_loop.py")
     _module = importlib.util.module_from_spec(_spec)
@@ -238,19 +241,19 @@ def test_enqueue_reports_whether_the_event_was_queued():
     # Earlier tests in this file install fakes onto the shared client
     # module; reload so the GENUINE enqueue boundary is under test.
     importlib.reload(loop.client)
-    original_load_state = loop.client.load_state
+    original_load_state = pairing_state.load_state
     original_events = loop.client._events
     original_worker_started = loop.client._worker_started
     loop.client._events = queue_module.Queue(maxsize=1)
     loop.client._worker_started = True  # keep the delivery worker unspawned
     try:
-        loop.client.load_state = lambda: {"credential": "x"}  # paired, without touching the filesystem
+        pairing_state.load_state = lambda: {"credential": "x"}  # paired, without touching the filesystem
         assert loop.client.enqueue({"type": "response.ready"}) is True
         assert loop.client.enqueue({"type": "response.ready"}) is False, "a full queue must drop and report False"
-        loop.client.load_state = lambda: None  # unpaired: nothing can be delivered
+        pairing_state.load_state = lambda: None  # unpaired: nothing can be delivered
         assert loop.client.enqueue({"type": "response.ready"}) is False, "an unpaired profile must report False"
     finally:
-        loop.client.load_state = original_load_state
+        pairing_state.load_state = original_load_state
         loop.client._events = original_events
         loop.client._worker_started = original_worker_started
 
@@ -939,12 +942,13 @@ def test_send_now_redacts_only_when_the_profile_opts_in(monkeypatch, tmp_path, p
     sent = []
     monkeypatch.setattr(client, "request_json", lambda url, **kwargs: sent.append(kwargs["payload"]) or {})
     # Redacting mints a redact_key and saves it with the pairing.
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
     event = {"event_id": "approval:12345678", "type": "approval.needed", "body": "Run rm -rf build"}
 
     monkeypatch.setattr(client, "load_state", lambda: provisioned_pairing)
     client.send_now(event)
     monkeypatch.setattr(client, "load_state", lambda: {**provisioned_pairing, "redact_content": True})
+    monkeypatch.setattr(pairing_state, "load_state", client.load_state)
     client.send_now(event)
 
     keys = client.e2e.keys_from_state(provisioned_pairing)
@@ -956,13 +960,13 @@ def test_send_now_redacts_only_when_the_profile_opts_in(monkeypatch, tmp_path, p
 def test_enqueued_events_are_redacted_once_on_delivery(monkeypatch, tmp_path, provisioned_pairing):
     # Other tests replace loop.client.enqueue with a fake for good, so load a
     # private copy of the real client module to exercise the real queue.
-    spec = importlib.util.spec_from_file_location("conduit_push._client_under_test", ROOT / "client.py")
+    spec = importlib.util.spec_from_file_location("conduit_push.conduit.notifications._client_under_test", ROOT / "conduit" / "notifications" / "client.py")
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
     sent = []
     monkeypatch.setattr(client, "request_json", lambda url, **kwargs: sent.append(kwargs["payload"]) or {})
-    monkeypatch.setattr(client, "load_state", lambda: {**provisioned_pairing, "redact_content": True})
+    client.save_state({**provisioned_pairing, "redact_content": True})
     event = {
         "event_id": "input:12345678",
         "type": "input.needed",
@@ -997,10 +1001,10 @@ def test_redacted_event_ids_are_keyed_but_stable(monkeypatch):
 
 
 def test_set_redact_content_and_repairing_keep_the_flag(monkeypatch, tmp_path):
-    spec = importlib.util.spec_from_file_location("conduit_push._client_state_under_test", ROOT / "client.py")
+    spec = importlib.util.spec_from_file_location("conduit_push.conduit.notifications._client_state_under_test", ROOT / "conduit" / "notifications" / "client.py")
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
 
     assert client.set_redact_content(True) is False  # unpaired: nothing to configure
 
@@ -1019,10 +1023,10 @@ def test_set_redact_content_and_repairing_keep_the_flag(monkeypatch, tmp_path):
 
 
 def test_missing_redact_key_is_minted_once_and_reused(monkeypatch, tmp_path):
-    spec = importlib.util.spec_from_file_location("conduit_push._client_key_under_test", ROOT / "client.py")
+    spec = importlib.util.spec_from_file_location("conduit_push.conduit.notifications._client_key_under_test", ROOT / "conduit" / "notifications" / "client.py")
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
     client.save_state({"relay_url": "https://relay", "credential": "c", "redact_content": True})
     sent = []
     monkeypatch.setattr(client, "request_json", lambda url, **kwargs: sent.append(kwargs["payload"]) or {})
@@ -1036,12 +1040,12 @@ def test_missing_redact_key_is_minted_once_and_reused(monkeypatch, tmp_path):
 def _client_racing(monkeypatch, tmp_path, name, meanwhile):
     """A fresh client whose first key minting lets another process (``meanwhile``,
     on a thread) change the pairing; returns the client and that thread."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / "client.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "notifications" / "client.py")
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
-    monkeypatch.setattr(client, "state_path", lambda: tmp_path / "conduit-push.json")
+    monkeypatch.setattr(pairing_state, "state_path", lambda: tmp_path / "conduit-push.json")
     other = threading.Thread(target=meanwhile, args=(client,))
-    real_token_hex = client.secrets.token_hex
+    real_token_hex = pairing_state.secrets.token_hex
 
     def token_hex(size):
         if not other.ident:
@@ -1049,7 +1053,7 @@ def _client_racing(monkeypatch, tmp_path, name, meanwhile):
             other.join(0.5)  # done at once, unless the pairing is locked
         return real_token_hex(size)
 
-    monkeypatch.setattr(client, "secrets", types.SimpleNamespace(token_hex=token_hex))
+    monkeypatch.setattr(pairing_state, "secrets", types.SimpleNamespace(token_hex=token_hex))
     return client, other
 
 
@@ -1058,7 +1062,7 @@ def _repair(client):
 
 
 def test_the_redaction_switch_keeps_a_pairing_replaced_meanwhile(monkeypatch, tmp_path):
-    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push._client_switch_repaired", _repair)
+    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push.conduit.notifications._client_switch_repaired", _repair)
     client.save_state({"relay_url": "https://relay", "credential": "old", "installation_id": "phone-A"})
     assert client.set_redact_content(True) is True
     other.join(5)
@@ -1067,7 +1071,7 @@ def test_the_redaction_switch_keeps_a_pairing_replaced_meanwhile(monkeypatch, tm
 
 
 def test_the_redaction_switch_doesnt_restore_a_pairing_removed_meanwhile(monkeypatch, tmp_path):
-    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push._client_switch_unpaired",
+    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push.conduit.notifications._client_switch_unpaired",
                                    lambda client: client.remove_state())
     client.save_state({"relay_url": "https://relay", "credential": "revoked", "installation_id": "phone-A"})
     client.set_redact_content(True)
@@ -1076,7 +1080,7 @@ def test_the_redaction_switch_doesnt_restore_a_pairing_removed_meanwhile(monkeyp
 
 
 def test_a_minted_redact_key_doesnt_restore_a_pairing_replaced_meanwhile(monkeypatch, tmp_path):
-    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push._client_key_repaired", _repair)
+    client, other = _client_racing(monkeypatch, tmp_path, "conduit_push.conduit.notifications._client_key_repaired", _repair)
     client.save_state({"relay_url": "https://relay", "credential": "old", "installation_id": "phone-A",
                        "redact_content": True})
     sent = []

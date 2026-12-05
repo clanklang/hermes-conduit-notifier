@@ -13,8 +13,15 @@ import shutil
 import sys
 import tempfile
 import time
+import types
+from pathlib import Path
 
 import pytest
+
+if "conduit_push" not in sys.modules:
+    package = types.ModuleType("conduit_push")
+    package.__path__ = [str(Path(__file__).resolve().parents[1])]
+    sys.modules[package.__name__] = package
 
 # Never the real Hermes home: inside a Hermes install, Hermes' own
 # get_hermes_home would hand the tests ~/.hermes, where a test's files (the

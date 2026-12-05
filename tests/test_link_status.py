@@ -38,7 +38,7 @@ def _private_copy(name, path):
 
 
 link = _private_copy("conduit_link_status_under_test", ROOT / "link_status.py")
-client = _private_copy("conduit_push._client_link_status_under_test", ROOT / "client.py")
+client = _private_copy("conduit_push.conduit.notifications._client_link_status_under_test", ROOT / "conduit" / "notifications" / "client.py")
 api = _private_copy("conduit_plugin_api_link_status", ROOT / "dashboard" / "plugin_api.py")
 
 

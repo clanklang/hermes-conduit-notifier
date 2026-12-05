@@ -40,8 +40,8 @@ def _load(name, path):
 
 phone = _load("conduit_push.phone_store", ROOT / "phone_store.py")
 tool = _load("conduit_push.phone_tool", ROOT / "phone_tool.py")
-events_module = _load("conduit_push.events", ROOT / "events.py")
-e2e = _load("conduit_push.e2e", ROOT / "e2e.py")
+events_module = importlib.import_module("conduit_push.events")
+e2e = importlib.import_module("conduit_push.e2e")
 _api_spec = importlib.util.spec_from_file_location("conduit_plugin_api_phone", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(_api_spec)
 _api_spec.loader.exec_module(api)
@@ -2842,4 +2842,3 @@ def test_a_shared_store_picks_a_voice_reader_only_among_devices_sharing_out(home
     store.ingest(ipad.seal(_batch(batch_id="batch-ipad", sharing=_sharing(other_profiles=False, voice_readers=["gpt-live"]))))
     assert store.voice_reader_device("gpt-live") == "ipad-installation-2", "its own profile reads the iPad"
     assert phone.store_for(home.path)[0].voice_reader_device("gpt-live") is None, "the iPad doesn't share out"
-

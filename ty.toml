@@ -4,7 +4,9 @@ python-version = "3.11"
 [src]
 include = [
     "__init__.py",
-    "conduit",
+    "conduit/__init__.py",
+    "conduit/integration",
+    "conduit/notifications",
     "dev/test_lanes.py",
     "tests/test_integration_paths.py",
 ]

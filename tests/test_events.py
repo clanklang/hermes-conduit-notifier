@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from events import REDACTED_APPROVAL_TEXT, REDACTED_QUESTION_TEXT, approval_decision, clarify_decision, clarification_text, event_id, is_silent_response, normalize_clarify_questions, push_event, redact_event, sanitize_call, sanitize_decision, sanitize_room, slot_token
+from conduit_push.events import REDACTED_APPROVAL_TEXT, REDACTED_QUESTION_TEXT, approval_decision, clarify_decision, clarification_text, event_id, is_silent_response, normalize_clarify_questions, push_event, redact_event, sanitize_call, sanitize_decision, sanitize_room, slot_token
 
 
 def test_event_identifiers_are_stable_for_replayed_hooks():
@@ -48,7 +46,7 @@ def test_silent_response_follows_hermes_rule_when_it_has_one(monkeypatch):
     sends no push, and a marker that closes a reply leaves the push's body."""
     import types
 
-    import events
+    from conduit_push import events
 
     filters = types.ModuleType("gateway.response_filters")
     markers = {"[SILENT]", "NO_REPLY"}
@@ -76,7 +74,7 @@ def test_a_hermes_module_that_fails_to_import_costs_no_push(monkeypatch):
     """Not only a missing module: one that raises as it loads falls back too."""
     import importlib.abc
 
-    import events
+    from conduit_push import events
 
     class Broken(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path=None, target=None):
@@ -138,7 +136,7 @@ def test_the_push_and_the_store_cut_a_command_at_the_same_length():
     # Approve (hermes-conduit issue 3548).
     import importlib.util
 
-    import events
+    from conduit_push import events
 
     spec = importlib.util.spec_from_file_location("conduit_push_test_events_store", Path(__file__).resolve().parents[1] / "calls_store.py")
     store = importlib.util.module_from_spec(spec)
@@ -222,7 +220,7 @@ def test_push_event_binds_decision_kind_to_event_type():
 
 
 def test_push_event_attaches_clarify_decision_on_input_events():
-    from events import clarify_decision as build_clarify_decision
+    from conduit_push.events import clarify_decision as build_clarify_decision
 
     decision = build_clarify_decision(request_id="conduit-push-abc", question="Which?", choices=["Red", "Blue"])
     event = push_event(
@@ -249,7 +247,7 @@ def test_push_event_attaches_clarify_decision_on_input_events():
 
 
 def test_flatten_choice_labels_unwraps_llm_dict_shapes():
-    from events import flatten_choice_labels
+    from conduit_push.events import flatten_choice_labels
 
     assert flatten_choice_labels(["Ship it", {"label": "Hold"}, {"description": "Ask"}, {"unknown": "x"}, ""]) == [
         "Ship it",
@@ -260,7 +258,7 @@ def test_flatten_choice_labels_unwraps_llm_dict_shapes():
 
 
 def test_events_report_plugin_version_and_capabilities():
-    from events import PLUGIN_CAPABILITIES, PLUGIN_VERSION
+    from conduit_push.events import PLUGIN_CAPABILITIES, PLUGIN_VERSION
 
     event = push_event("response.ready", identifier="response:12345678", session_id="s")
     assert event["plugin_version"] == PLUGIN_VERSION
@@ -270,7 +268,7 @@ def test_events_report_plugin_version_and_capabilities():
 
 
 def test_plugin_hello_is_a_non_notifying_version_announcement():
-    from events import PLUGIN_VERSION, plugin_hello
+    from conduit_push.events import PLUGIN_VERSION, plugin_hello
 
     hello = plugin_hello()
     assert hello["type"] == "plugin.hello"
@@ -287,7 +285,7 @@ def test_plugin_version_constant_matches_manifest():
     import pathlib
     import re
 
-    from events import PLUGIN_VERSION
+    from conduit_push.events import PLUGIN_VERSION
 
     manifest = (pathlib.Path(__file__).resolve().parents[1] / "plugin.yaml").read_text()
     match = re.search(r"^version:\s*(\S+)", manifest, re.MULTILINE)
@@ -618,7 +616,7 @@ def test_push_event_carries_the_bots_name_beside_its_profile_id():
     for name in ("", "  ", None, 5):
         assert "profile_name" not in push_event("call.requested", identifier="call:1", profile_name=name)
     # The name is content: sealed with the rest, and gone from a redacted copy.
-    from e2e import INNER_FIELDS
+    from conduit_push.e2e import INNER_FIELDS
     assert "profile_name" in INNER_FIELDS
     assert "profile_name" not in redact_event(event)
 
@@ -629,7 +627,7 @@ def test_a_pulse_push_says_how_many_things_it_brings():
     for count in (0, -1, 101, True, "3", None):
         assert "count" not in push_event("response.ready", identifier="response:1", count=count)
     assert "count" not in push_event("approval.needed", identifier="approval:1", count=3)
-    from e2e import INNER_FIELDS
+    from conduit_push.e2e import INNER_FIELDS
     assert "count" in INNER_FIELDS  # sealed with the rest of the content
 
 
@@ -708,7 +706,7 @@ def test_redact_event_drops_a_hand_built_malformed_title_label():
 
 
 def test_no_push_shows_a_media_path():
-    from events import plain_text
+    from conduit_push.events import plain_text
     question = push_event("input.needed", identifier="q", title="Send MEDIA:/opt/data/x/report.pdf?",
                           body="Send this?\nMEDIA:/opt/data/cache/documents/doc_0123456789ab_Plan.pdf")
     assert question["title"] == "Send 📎 report.pdf?"
@@ -723,7 +721,7 @@ def test_no_push_shows_a_media_path():
 
 
 def test_cards_and_the_call_screen_show_no_media_path():
-    from events import card_choice_labels
+    from conduit_push.events import card_choice_labels
     approval = sanitize_decision({"kind": "approval", "session_key": "agent:main:abc",
                                   "description": "Upload MEDIA:/tmp/out/chart.png", "choices": ["once", "deny"]})
     assert approval["description"] == "Upload 📎 chart.png"
@@ -745,7 +743,7 @@ def test_cards_and_the_call_screen_show_no_media_path():
 
 def test_a_push_says_a_page_the_reply_wrote_and_drops_its_tags():
     # Eric, 2026-11-26: Conduit draws HTML a reply writes; a push says a page is there.
-    from events import plain_text, starts_page
+    from conduit_push.events import plain_text, starts_page
     reply = plain_text('Failures jumped:\n<div class="chart">\n<script>if (a < b) draw("</div>")</script>\n\n'
                        '<p>Thu: 9</p>\n</div>\nBuild is <span style="color:red">failing</span> on <kbd>main</kbd>.')
     assert push_event("response.ready", identifier="p", body=reply)["body"] == \
@@ -761,11 +759,11 @@ def test_a_push_says_a_page_the_reply_wrote_and_drops_its_tags():
     assert plain_text("An <b>unclosed tag") == "An <b>unclosed tag"
     assert plain_text("click <span hidden>secret</span> now") == "click secret now"
     # A pair around a code span still pairs; the span's own tags stay.
-    from events import without_tags
+    from conduit_push.events import without_tags
     assert without_tags("Use <b>`make`</b> now.") == "Use `make` now."
     assert without_tags("Write `<b>` then <i>x</i>") == "Write `<b>` then x"
     # A second element opened on the closing line keeps the page going; a table row is the table's.
-    from events import pages_said
+    from conduit_push.events import pages_said
     assert pages_said("<div>A</div><div>\nB\n</div>\nAfter") == "🗂 Page\nAfter"
     # Prose between them ends it: `Use <div> to wrap.` is prose, the next line too.
     assert pages_said("<div>x</div> Use <div> to wrap.\nMore prose") == "🗂 Page\nMore prose"
@@ -780,7 +778,7 @@ def test_a_push_says_a_page_the_reply_wrote_and_drops_its_tags():
 def test_no_push_shows_a_desktop_directive():
     # Hermes Desktop's directives (Conduit #1522): a preview reads as its
     # file, a plugin's card as a card, never as the raw line.
-    from events import plain_text
+    from conduit_push.events import plain_text
     reply = plain_text('Rents below.\n::richui{id="ru-c91286278685"}\n::preview{file="/tmp/x/chart.html"}')
     assert push_event("response.ready", identifier="r", body=reply)["body"] == \
         "Rents below. 🗂 hermes-rich-ui card 📎 chart.html"
@@ -868,8 +866,8 @@ def test_every_copy_of_the_room_kinds_agrees():
     # plain copy: each keeps its own list of the kinds (issue 2064).
     import re
 
-    import e2e
-    from events import ROOM_KINDS
+    from conduit_push import e2e
+    from conduit_push.events import ROOM_KINDS
     relay = (Path(__file__).resolve().parents[1] / "relay" / "src" / "server.mjs").read_text(encoding="utf-8")
     [listed] = re.findall(r"const ROOM_REPLY_TYPES = new Set\(\[([^\]]*)\]\)", relay)
     assert set(e2e._ROOM_KINDS) == set(ROOM_KINDS)
@@ -890,7 +888,7 @@ def test_a_slot_is_hashed_kept_through_redaction_and_only_on_a_turns_end():
 def test_no_push_shows_a_work_links_desktop_reference():
     # The work tools put Hermes Desktop's session reference right after a
     # work link (work_tool._link): Desktop's chip, never a push's words.
-    from events import plain_text
+    from conduit_push.events import plain_text
     reply = plain_text("W1 is waiting on you. [Open W1](conduit://session/s1?profile=nahida) @session:nahida/s1")
     assert push_event("response.ready", identifier="r", body=reply)["body"] == "W1 is waiting on you. Open W1"
     # Another chat's reference, not after a work link, stays as written.

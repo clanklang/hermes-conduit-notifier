@@ -44,8 +44,8 @@ def _load_plugin_api():
 
 
 api = _load_plugin_api()
-push_proxy = _private_copy("conduit_push.push_proxy", ROOT / "push_proxy.py")
-client = _private_copy("conduit_push._client_push_proxy_under_test", ROOT / "client.py")
+push_proxy = importlib.import_module("conduit_push.push_proxy")
+client = _private_copy("conduit_push.conduit.notifications._client_push_proxy_under_test", ROOT / "conduit" / "notifications" / "client.py")
 room_mailbox = _private_copy("conduit_push._room_mailbox_push_proxy_under_test", ROOT / "room_mailbox.py")
 maps_host = _private_copy("conduit_push._maps_host_push_proxy_under_test", ROOT / "maps_host.py")
 cli = _private_copy("conduit_push._cli_push_proxy_under_test", ROOT / "cli.py")
@@ -117,7 +117,7 @@ def test_unset_still_follows_the_hosts_own_https_proxy(monkeypatch, proxy):
     # What a host with a process-wide HTTPS_PROXY had before this setting, it keeps.
     monkeypatch.setenv("https_proxy", proxy.url)
     monkeypatch.setenv("HTTPS_PROXY", proxy.url)
-    fresh = _private_copy("conduit_push._client_env_proxy_under_test", ROOT / "client.py")
+    fresh = _private_copy("conduit_push.conduit.notifications._client_env_proxy_under_test", ROOT / "conduit" / "notifications" / "client.py")
     with pytest.raises(urllib.error.URLError, match="Tunnel connection failed: 407"):
         fresh.request_json("https://relay.example/v1/events", method="POST", credential="secret", payload={})
     assert proxy.requests[0][:2] == ("CONNECT", "relay.example:443")
