@@ -87,7 +87,7 @@ def _watch_tui_stopper(runtime: ModuleType) -> bool:
                     setattr(sys.modules[marked], runtime._SHUTDOWN_MARK, True)
             return _original(*args, **kwargs)
 
-        stopping._conduit_watch = True  # type: ignore[attr-defined]
+        stopping._conduit_watch = True  # ty: ignore[missing-attribute]
         setattr(module, runtime._SHUTDOWN_HOOK, stopping)
     return watched
 
