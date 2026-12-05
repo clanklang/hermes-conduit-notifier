@@ -606,7 +606,7 @@ def test_a_user_quoting_a_whole_delivery_check_line_is_still_saved(guard, hermes
 
 def test_a_pulse_store_caught_mid_checkpoint_is_read_again(guard, hermes, tmp_path, monkeypatch):
     ask = _pulse_sent(tmp_path, REPORT)
-    real, calls = guard._sent, []
+    real, calls = guard.memory_pulse._sent, []
 
     def flaky(path, wanted):
         calls.append(path)
@@ -614,8 +614,8 @@ def test_a_pulse_store_caught_mid_checkpoint_is_read_again(guard, hermes, tmp_pa
             raise sqlite3.OperationalError("disk I/O error")
         return real(path, wanted)
 
-    monkeypatch.setattr(guard, "_sent", flaky)
-    monkeypatch.setattr(guard, "READ_RETRY_PAUSE", 0)
+    monkeypatch.setattr(guard.memory_pulse, "_sent", flaky)
+    monkeypatch.setattr(guard.memory_pulse, "READ_RETRY_PAUSE", 0)
     assert guard.pulse_asks(tmp_path, [ask]) == [True]
     assert len(calls) == 2
 

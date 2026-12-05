@@ -14,6 +14,8 @@ from test_room_copies import copies, started  # noqa: F401 - the fixture
 from test_room_invites import _sent, rooms  # noqa: F401 - the fixture
 
 files_module = _load("conduit_push.room_files_link", ROOT / "room_files_link.py")
+files_disk = _load(f"{files_module.__package__}.files_disk", ROOT / "conduit/rooms/files_disk.py")
+files_send = _load(f"{files_module.__package__}.files_send", ROOT / "conduit/rooms/files_send.py")
 
 FOLDER = "20261108-" + "a" * 32
 
@@ -87,7 +89,7 @@ def test_every_file_a_message_names_goes_in_one_pass(copies):  # noqa: F811
 
 def test_a_pass_sends_up_to_its_bytes_and_the_rest_next(copies, monkeypatch):  # noqa: F811
     # DeepSeek on notifier #629: the per-pass bound had no test.
-    monkeypatch.setattr(files_module, "PASS_BYTES", 2500)
+    monkeypatch.setattr(files_send, "PASS_BYTES", 2500)
     room_id = started(copies)
     names = [f"shot{index}.jpg" for index in range(5)]
     paths = [upload(copies, name, bytes([index]) * 1000) for index, name in enumerate(names)]
@@ -183,10 +185,10 @@ def test_a_carried_file_that_cant_be_kept_leaves_nothing_behind(tmp_path, monkey
     assert list(target.parent.iterdir()) == []
 
     monkeypatch.undo()
-    monkeypatch.setattr(files_module, "TOTAL_BYTES", 3)
+    monkeypatch.setattr(files_disk, "TOTAL_BYTES", 3)
     assert files._keep(target, b"data", body) is False, "over the room files' total"
     assert not target.exists()
-    monkeypatch.setattr(files_module, "TOTAL_BYTES", 2 * 1024 ** 3)
+    monkeypatch.setattr(files_disk, "TOTAL_BYTES", 2 * 1024 ** 3)
     assert files._keep(target, b"data", body) is True
     assert target.read_bytes() == b"data"
 
@@ -205,7 +207,7 @@ def test_room_files_age_out_and_make_room_on_a_guest_that_never_uploads(tmp_path
 
     assert files_module._room_for(root, 5, now)
     assert not old.exists() and recent.exists()
-    monkeypatch.setattr(files_module, "TOTAL_BYTES", 12)
+    monkeypatch.setattr(files_disk, "TOTAL_BYTES", 12)
     assert files_module._room_for(root, 5, now), "the oldest goes to make room"
     assert not recent.exists()
     assert not files_module._room_for(root, 13, now), "a file over the total never fits"
@@ -270,7 +272,7 @@ def test_a_send_that_doesnt_go_isnt_a_try(copies, monkeypatch):  # noqa: F811
 
 def test_a_link_over_its_entries_forgets_files_it_has_first(copies, monkeypatch):  # noqa: F811
     # Beam on notifier #629: the bound dropped the oldest entry even when it hadn't gone.
-    monkeypatch.setattr(files_module, "MAX_KEPT", 2)
+    monkeypatch.setattr(files_send, "MAX_KEPT", 2)
     room_id = started(copies)
     store = files_module.Store(copies.tmp_path / "furina")
     first = upload(copies, "first.jpg", b"\xff\xd8 first")
@@ -609,7 +611,7 @@ def test_a_noted_file_that_moved_or_grew_is_dropped_unsent(copies, monkeypatch):
     with store.update() as state:
         state["out"]["link1"] = {f"{FOLDER}/moved.jpg": {**entry, "base": str(copies.tmp_path / "elsewhere")},
                                  f"{FOLDER}/grown.jpg": {**entry, "base": str(grown.parent.parent)}}
-    monkeypatch.setattr(files_module, "MAX_FILE_BYTES", 0)
+    monkeypatch.setattr(files_send, "MAX_FILE_BYTES", 0)
 
     copies.furina.pass_once()
 
@@ -624,7 +626,7 @@ def test_a_folder_that_wont_go_isnt_counted_as_freed(tmp_path, monkeypatch):
     stuck = root / ("20261101-" + "3" * 32)
     stuck.mkdir(parents=True)
     (stuck / "a.bin").write_bytes(b"x" * (160_000 + 1))
-    monkeypatch.setattr(files_module, "TOTAL_BYTES", 12)
+    monkeypatch.setattr(files_disk, "TOTAL_BYTES", 12)
     monkeypatch.setattr(files_module.shutil, "rmtree", lambda *_args, **_kwargs: None)
 
     assert files_module._room_for(root, 5, stuck.stat().st_mtime + 60) is False
