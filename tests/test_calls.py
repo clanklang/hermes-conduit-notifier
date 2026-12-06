@@ -2056,7 +2056,7 @@ def test_the_plugins_own_work_update_isnt_at_a_screen_because_desktop_has_it_ope
 # named, and skips it while another chat's close holds its gate.
 @pytest.fixture
 def turns_marked(monkeypatch):
-    monkeypatch.setattr(sys.modules["conduit_push.pulse"], "turns_marked", True)
+    monkeypatch.setattr(importlib.import_module("conduit_push.pulse"), "turns_marked", True)
 
 
 def test_a_chat_closed_after_its_turn_ended_stops_nothing(home, fake, turns_marked):
@@ -2090,7 +2090,7 @@ def test_a_chat_closed_mid_turn_ends_it_when_hermes_skipped_on_session_end(home,
 
 
 def test_a_hermes_that_marks_no_turns_still_stops_on_a_close(home, fake, monkeypatch):
-    monkeypatch.setattr(sys.modules["conduit_push.pulse"], "turns_marked", False)
+    monkeypatch.setattr(importlib.import_module("conduit_push.pulse"), "turns_marked", False)
     _watch(home, "rt-1")
     plugin._on_session_end(session_id="rt-1", completed=False, interrupted=True)
     assert [event["call"]["kind"] for event in fake.sent] == ["stopped"]

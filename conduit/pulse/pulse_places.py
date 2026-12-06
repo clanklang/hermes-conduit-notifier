@@ -64,7 +64,7 @@ from typing import Any, Callable, Collection, Optional, Sequence
 
 from . import pulse_dates
 from . import pulse_delivery as delivery
-from ... import pulse_followup as followup  # ty: ignore[import-not-found]
+from . import pulse_followup as followup
 from . import pulse_hermes as hermes
 from . import pulse_hours as hours
 from . import pulse_learning as learning

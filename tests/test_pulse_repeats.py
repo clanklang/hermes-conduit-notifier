@@ -59,8 +59,8 @@ def test_two_copies_loaded_from_one_folder_are_two_copies(monkeypatch):
     # loaded under another module name is its own copy, and waits.
     slot = type(sys)("slot")
     monkeypatch.setitem(sys.modules, pulse._SLOT, slot)
-    name = "conduit_push.pulse_home_0123456789ab"
-    spec = importlib.util.spec_from_file_location(name, ROOT / "pulse.py")
+    name = "conduit_push.conduit.pulse.pulse_home_0123456789ab"
+    spec = importlib.util.spec_from_file_location(name, ROOT / "conduit" / "pulse" / "pulse.py")
     other = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, other)
     spec.loader.exec_module(other)

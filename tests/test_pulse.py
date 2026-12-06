@@ -3456,8 +3456,8 @@ def test_pulse_reply_schemas_take_the_replies_the_parsers_take():
     # Hermes checks a reply against its schema (with jsonschema installed): a
     # schema tighter than the parser would fail a reply Pulse used to take.
     import jsonschema  # Hermes checks replies with it
-    followup = sys.modules["conduit_push.pulse_followup"]
-    ahead = sys.modules["conduit_push.pulse_ahead"]
+    followup = importlib.import_module("conduit_push.pulse_followup")
+    ahead = importlib.import_module("conduit_push.pulse_ahead")
     taken = [
         (memory.SCHEMA, {"items": [{"kind": "commitment", "text": "x"}], "closed": [], "claims": []}),
         (memory.SCHEMA, {"items": []}),
@@ -3489,8 +3489,8 @@ def test_pulse_reply_schemas_take_the_replies_the_parsers_take():
 
 
 def _pulse_schemas():
-    followup = sys.modules["conduit_push.pulse_followup"]
-    ahead = sys.modules["conduit_push.pulse_ahead"]
+    followup = importlib.import_module("conduit_push.pulse_followup")
+    ahead = importlib.import_module("conduit_push.pulse_ahead")
     watch = importlib.import_module("conduit_push.conduit.work.work_watch")
     return {f"{module.__name__}.{name}": value for module in (memory, candidates, ahead, followup, watch)
             for name, value in vars(module).items() if name.endswith("SCHEMA") and isinstance(value, dict)}
@@ -4298,15 +4298,15 @@ def test_an_app_the_user_never_connected_is_left_out(recording):
                   result=json.dumps({"error": expired}), now=DAY + 10)
     failed = _failed(recording)
     assert "connector_x" in failed and failed.count("\n- ") == 1
-    for prompt in (candidates.INSTRUCTIONS, report.REPORT_TEXT, sys.modules["conduit_push.pulse_ahead"].INSTRUCTIONS,
-                   sys.modules["conduit_push.pulse_brief"].NOTE, sys.modules["conduit_push.pulse_brief"].LOOK_NOTE,
-                   sys.modules["conduit_push.pulse_followup"].NOTE, sys.modules["conduit_push.pulse_followup"].LOOK_NOTE):
+    for prompt in (candidates.INSTRUCTIONS, report.REPORT_TEXT, importlib.import_module("conduit_push.pulse_ahead").INSTRUCTIONS,
+                   importlib.import_module("conduit_push.pulse_brief").NOTE, importlib.import_module("conduit_push.pulse_brief").LOOK_NOTE,
+                   importlib.import_module("conduit_push.pulse_followup").NOTE, importlib.import_module("conduit_push.pulse_followup").LOOK_NOTE):
         assert ledger.UNSET_RULE in prompt
-    assert "isn't connected or set up is never an item" in sys.modules["conduit_push.pulse_memory"].INSTRUCTIONS
+    assert "isn't connected or set up is never an item" in importlib.import_module("conduit_push.pulse_memory").INSTRUCTIONS
     for stale in ("FOUND_INSTRUCTIONS", "HELD_INSTRUCTIONS", "RESTED_INSTRUCTIONS"):  # a card already made goes
         assert "isn't connected or set up, which is the user's choice" in getattr(
-            sys.modules["conduit_push.pulse_followup"], stale)
-    followups = sys.modules["conduit_push.pulse_followup"]
+            importlib.import_module("conduit_push.pulse_followup"), stale)
+    followups = importlib.import_module("conduit_push.pulse_followup")
     for checks in (followups.INSTRUCTIONS, followups.COMMITMENT_INSTRUCTIONS, followups.WATCH_INSTRUCTIONS):
         assert checks.endswith(ledger.UNSET_RULE)  # a check's news can be a card with no turn after it
 
