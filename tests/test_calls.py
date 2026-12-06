@@ -58,7 +58,7 @@ def _reply(**kwargs):
     plugin._post_llm_call(**kwargs)
     plugin._on_session_end(session_id=kwargs.get("session_id"), task_id=kwargs.get("task_id"),
                            turn_id=kwargs.get("turn_id"), completed=True, failed=False, interrupted=False)
-CallStore = sys.modules["conduit_push.calls_store"].CallStore
+CallStore = importlib.import_module("conduit_push.calls_store").CallStore
 
 
 class FakeClient:
@@ -1697,7 +1697,7 @@ def test_an_approval_follower_reads_the_calls_file_only_when_it_changes(home, fa
     import threading
     import time as _time
 
-    calls_store = sys.modules["conduit_push.calls_store"]
+    calls_store = importlib.import_module("conduit_push.calls_store")
     resolved = threading.Event()
     approval = types.ModuleType("tools.approval")
     approval.list_gateway_approvals = lambda key: [{"request_id": "r-1", "command": "rm -rf build"}]
@@ -1740,7 +1740,7 @@ def test_an_approval_follower_still_reads_an_unchanged_file_now_and_then(home, f
     # every APPROVAL_QUIET_RECHECK_S.
     import time as _time
 
-    calls_store = sys.modules["conduit_push.calls_store"]
+    calls_store = importlib.import_module("conduit_push.calls_store")
     approval = types.ModuleType("tools.approval")
     approval.list_gateway_approvals = lambda key: []
     approval.resolve_gateway_approval = lambda *args, **kwargs: 0

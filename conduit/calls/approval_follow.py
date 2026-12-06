@@ -8,8 +8,8 @@ import threading
 import time
 from typing import Any
 
-from ...calls_store import _settled_signature  # ty: ignore[import-not-found]
 from . import calls
+from .calls_store import _settled_signature
 
 logger = logging.getLogger("hermes.plugins.conduit_push")
 

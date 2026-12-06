@@ -37,8 +37,8 @@ from typing import Any
 
 from hermes_constants import get_hermes_home  # ty: ignore[import-not-found]
 
-from ...calls_store import _exclusive  # ty: ignore[import-not-found]
 from . import calls
+from .calls_store import _exclusive
 from .watch_report import RUN_NOTE as RUN_NOTE
 from .watch_report import _cron_job_of as _cron_job_of
 from .watch_report import _report as _report

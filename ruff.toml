@@ -1,5 +1,7 @@
 target-version = "py311"
 line-length = 100
+# Formatted and linted in the next change, to keep the move reviewable.
+extend-exclude = ["conduit/calls/calls_store.py"]
 include = [
     "__init__.py",
     "conduit/__init__.py",
@@ -15,3 +17,7 @@ include = [
 
 [lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[lint.per-file-ignores]
+# Skip words in many languages use letters that look like Latin ones.
+"conduit/calls/calls_store.py" = ["RUF001"]
