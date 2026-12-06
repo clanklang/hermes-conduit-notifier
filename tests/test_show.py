@@ -30,7 +30,7 @@ def _load(name, path):
     return module
 
 
-store_module = _load("conduit_push.present_store", ROOT / "present_store.py")
+store_module = importlib.import_module("conduit_push.present_store")
 tool = _load("conduit_push.show_tool", ROOT / "show_tool.py")
 
 PresentStore = store_module.PresentStore

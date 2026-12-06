@@ -106,6 +106,97 @@ def test_card_schema_path_reload_reads_updated_definition(tmp_path: Path) -> Non
     assert initial.normalize_cards(cards) == cards
 
 
+def test_presentation_imports_share_existing_version_one_state(tmp_path: Path) -> None:
+    legacy = importlib.import_module("conduit_push.present_store")
+    packaged = importlib.import_module("conduit_push.conduit.presentation.store")
+    spec = importlib.util.spec_from_file_location(
+        "dashboard_present_store", ROOT / "present_store.py"
+    )
+    assert spec is not None and spec.loader is not None
+    dashboard: Any = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dashboard)
+
+    assert legacy is packaged
+    assert dashboard.PresentStore is not legacy.PresentStore
+    assert dashboard.VERSION == legacy.VERSION == 1
+
+    def clock() -> float:
+        return 1000.0
+
+    agent = legacy.PresentStore(tmp_path, clock)
+    phone = dashboard.PresentStore(tmp_path, clock)
+    prompt = {
+        "id": "existing-prompt",
+        "title": "Send it?",
+        "preview": "A note",
+        "action_label": "Send",
+        "session_id": "chat/session",
+        "spoken_yes": [],
+        "created_at": 999,
+        "expires_at": 2799,
+    }
+    install = "phone-installation"
+    features = ["show-cards"]
+    body = {
+        "installation_id": install,
+        "device": "Phone",
+        "app_version": "2.4",
+        "features": features,
+    }
+    card = {
+        "id": "existing-card",
+        "title": "Notes",
+        "markdown": "A card",
+        "session_id": "chat/session",
+        "created_at": 999,
+        "expires_at": 1599,
+    }
+    raw = {
+        "version": 1,
+        "devices": {
+            install: {
+                "name": "Phone",
+                "app_version": "2.4",
+                "features": features,
+                "seen_at": 1000.0,
+            }
+        },
+        "prompts": [{**prompt, "status": "waiting", "reported": False}],
+        "asked": [999.0],
+        "room_asked": {},
+        "cards": [card],
+        "shown": [999.0],
+    }
+    path = tmp_path / "conduit-present.json"
+    original = json.dumps(raw, indent=2)
+    path.write_text(original, encoding="utf-8")
+
+    assert agent.path == phone.path == path
+    assert phone.exchange(body) == {"prompts": [prompt], "cards": [card]}
+    assert path.read_text(encoding="utf-8") == original
+    assert phone.exchange({**body, "results": [{"id": prompt["id"], "outcome": "confirmed"}]}) == {
+        "prompts": [],
+        "cards": [card],
+    }
+    [answer] = agent.status()
+    assert answer["id"] == prompt["id"] and answer["status"] == "confirmed"
+    assert agent.status() == []
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved == {
+        **raw,
+        "prompts": [
+            {
+                **prompt,
+                "status": "confirmed",
+                "reported": True,
+                "via": "tap",
+                "device": install,
+                "finished_at": 1000,
+            }
+        ],
+    }
+
+
 @pytest.mark.parametrize(
     "name",
     [
