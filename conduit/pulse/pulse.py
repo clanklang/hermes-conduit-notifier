@@ -62,6 +62,7 @@ from . import pulse_delivery as delivery
 from . import pulse_followup as followup
 from . import pulse_hermes as hermes
 from . import pulse_host as host
+from . import pulse_hours as hours  # noqa: F401
 from . import pulse_learning as learning
 from . import pulse_memory as memory
 from . import pulse_picks

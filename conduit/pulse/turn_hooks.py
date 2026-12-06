@@ -243,7 +243,7 @@ def _held_home_turn(session_id: str, turn_id: Any) -> bool:
     or the injected text didn't match). When Pulse's store or Hermes's
     state.db can't be read, the chats last known to be home chats are held,
     and every other chat is left alone."""
-    times = _in_flight_here(session_id)
+    times = _runtime._in_flight_here(session_id)
     if times is None:
         return not session_id or session_id in _runtime._known_home
     if not times:
@@ -258,7 +258,7 @@ def home_chat_busy(session_id: str) -> bool:
     the phone tools refuse changes asked for from it then, so nothing Pulse's
     turn calls changes the phone, even past this hook (pulse_proposals). As
     for a held turn, unreadable stores hold the chats known to be Pulse's."""
-    times = _in_flight_here(session_id)
+    times = _runtime._in_flight_here(session_id)
     if times is None:
         return not session_id or session_id in _runtime._known_home
     return bool(times)
