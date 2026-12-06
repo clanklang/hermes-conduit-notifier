@@ -40,16 +40,54 @@ undoing it counts them again.
 
 from __future__ import annotations
 
-import json
 import re
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any
 
-from ... import compaction_skip  # ty: ignore[import-not-found]
-from . import pulse_dates as dates
+from ... import compaction_skip as compaction_skip  # ty: ignore[import-not-found]
+from . import pulse_dates as dates  # noqa: F401
 from . import pulse_hours as hours
-from . import pulse_picks as picks
+from . import pulse_picks as picks  # noqa: F401
 from . import pulse_prefs as prefs
 from . import pulse_store as store
+from .learning_cards import _REPORT_ITEM as _REPORT_ITEM
+from .learning_cards import _REPORT_NOTHING as _REPORT_NOTHING
+from .learning_cards import NOTICED as NOTICED
+from .learning_cards import NOTICED_NEWS_LIMIT as NOTICED_NEWS_LIMIT
+from .learning_cards import TURN_KINDS as TURN_KINDS
+from .learning_cards import TURN_NEWS_LIMIT as TURN_NEWS_LIMIT
+from .learning_cards import add_card as add_card
+from .learning_cards import add_noticed_cards as add_noticed_cards
+from .learning_cards import add_turn_card as add_turn_card
+from .learning_cards import card_entry as card_entry
+from .learning_cards import drop_empty_turns as drop_empty_turns
+from .learning_cards import empty_turn as empty_turn
+from .learning_cards import factor_entry as factor_entry
+from .learning_cards import factor_json as factor_json
+from .learning_cards import left_out_card as left_out_card
+from .learning_cards import looked_json as looked_json
+from .learning_feedback import _RESET_PLACE as _RESET_PLACE
+from .learning_feedback import ACT_DONE_BY as ACT_DONE_BY
+from .learning_feedback import CHECKED_BY as CHECKED_BY
+from .learning_feedback import DONE_BY as DONE_BY
+from .learning_feedback import HELD_DONE_BY as HELD_DONE_BY
+from .learning_feedback import RESET_VALUE_LIMIT as RESET_VALUE_LIMIT
+from .learning_feedback import RESTED_DONE_BY as RESTED_DONE_BY
+from .learning_feedback import SET as SET
+from .learning_feedback import TOLD_BY as TOLD_BY
+from .learning_feedback import TOO_OFTEN as TOO_OFTEN
+from .learning_feedback import Invalid as Invalid
+from .learning_feedback import _lesson as _lesson
+from .learning_feedback import _plain as _plain
+from .learning_feedback import action_card as action_card
+from .learning_feedback import dismiss as dismiss
+from .learning_feedback import done as done
+from .learning_feedback import lesson_kind as lesson_kind
+from .learning_feedback import rate as rate
+from .learning_feedback import reset as reset
+from .learning_feedback import set_level as set_level
+from .learning_feedback import source_chat as source_chat
+from .learning_feedback import told as told
+from .learning_feedback import undo as undo
 
 LEVELS = prefs.LEVELS
 # The kinds whose level the user sets: follow-ups, deadlines from the
@@ -65,13 +103,16 @@ MAX_SOONER = 2
 # The level lessons that set a ceiling: the user's own, and "too often".
 # Before learning, two net thumbs stepped a kind along the ladder as a lesson
 # (cause STEPPED); the store retires those once, its thumbs being signals now.
-SET, TOO_OFTEN = "set", "too often"
 STEPPED = store.STEPPED_CAUSES
 LEVEL, RULE, SOONER_LESSON, SEEN = "level", "rule", "sooner", "seen"
 # "Wrong time": a part of the day (pulse_hours.PARTS, its value) closed for a kind's pushes.
 PART = "part"
-PART_WORDS = {hours.MORNING: "in the morning", hours.MIDDAY: "in the middle of the day",
-              hours.EVENING: "in the evening", hours.NIGHT: "at night"}
+PART_WORDS = {
+    hours.MORNING: "in the morning",
+    hours.MIDDAY: "in the middle of the day",
+    hours.EVENING: "in the evening",
+    hours.NIGHT: "at night",
+}
 # A reset: its kind is what it forgets (pulse_prefs.RESET_SCOPES), its
 # value which one ("" for everything).
 RESET = store.RESET
@@ -89,15 +130,19 @@ NUDGES = {
 DEFAULT_NUDGE = "balanced"
 
 KIND_NAMES = {"followup": "Follow-ups", "deadline": "Deadlines", "next": "Next steps"}
-LEVEL_NAMES = {"push": "sent with a push", "screen": "shown in Pulse without a push",
-               "brief": "held for the morning brief", "off": "off"}
+LEVEL_NAMES = {
+    "push": "sent with a push",
+    "screen": "shown in Pulse without a push",
+    "brief": "held for the morning brief",
+    "off": "off",
+}
 # A place's source in words, where its name alone says too little.
 SOURCE_NAMES = {"inbox": "the Shortcuts inbox"}
 
 
 def _clip(text: Any, limit: int) -> str:
     text = re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 # A follow-up still open a week on (a watch, a month) with nothing showing it
@@ -128,13 +173,14 @@ def shown_news(pulse_store: store.PulseStore, card: dict) -> str:
     return stale_news(card.get("title"), (item or {}).get("kind") or "")
 
 
-# What's in force --------------------------------------------------------------
-
 def level(pulse_store: store.PulseStore, kind: str) -> str:
     """The kind's level, a ceiling: its newest level lesson still in force
     (the user's, or "too often"), else its default."""
-    lessons = [lesson for lesson in pulse_store.lessons(kind, LEVEL)
-               if lesson["value"] in LEVELS and lesson["cause"] not in STEPPED]
+    lessons = [
+        lesson
+        for lesson in pulse_store.lessons(kind, LEVEL)
+        if lesson["value"] in LEVELS and lesson["cause"] not in STEPPED
+    ]
     return lessons[-1]["value"] if lessons else DEFAULT_LEVELS.get(kind, "push")
 
 
@@ -150,7 +196,9 @@ def nudging(pulse_store: store.PulseStore) -> dict[str, Any]:
 def pace(pulse_store: store.PulseStore, kind: str) -> float:
     """How much of the usual wait a check waits: the nudge level's share,
     less after "too late" ratings."""
-    return nudging(pulse_store)["pace"] * SOONER ** min(len(pulse_store.lessons(kind, SOONER_LESSON)), MAX_SOONER)
+    return nudging(pulse_store)["pace"] * SOONER ** min(
+        len(pulse_store.lessons(kind, SOONER_LESSON)), MAX_SOONER
+    )
 
 
 def report_pace(pulse_store: store.PulseStore, kind: str) -> float:
@@ -162,7 +210,13 @@ def report_pace(pulse_store: store.PulseStore, kind: str) -> float:
 def report_lessons(pulse_store: store.PulseStore, what: str) -> list[str]:
     """The report kinds with a ``what`` lesson ("already knew": SEEN, "too
     late": SOONER_LESSON) in force, for the report's list to be told."""
-    return sorted({lesson["kind"] for lesson in pulse_store.lessons(what=what) if lesson["kind"] != "followup"})
+    return sorted(
+        {
+            lesson["kind"]
+            for lesson in pulse_store.lessons(what=what)
+            if lesson["kind"] != "followup"
+        }
+    )
 
 
 def skips_seen(pulse_store: store.PulseStore, kind: str) -> bool:
@@ -171,7 +225,11 @@ def skips_seen(pulse_store: store.PulseStore, kind: str) -> bool:
 
 def closed_parts(pulse_store: store.PulseStore, kind: str) -> set[str]:
     """The parts of the day "wrong time" closed for the kind's pushes."""
-    return {lesson["value"] for lesson in pulse_store.lessons(kind, PART) if lesson["value"] in hours.PARTS}
+    return {
+        lesson["value"]
+        for lesson in pulse_store.lessons(kind, PART)
+        if lesson["value"] in hours.PARTS
+    }
 
 
 def rules(pulse_store: store.PulseStore, kind: str) -> list[dict]:
@@ -184,511 +242,18 @@ def chat_rules(pulse_store: store.PulseStore) -> list[dict]:
     return rules(pulse_store, "followup") + rules(pulse_store, NOTICED)
 
 
-def muted_by(pulse_store: store.PulseStore, kind: str, profile: str, chat_id: str) -> Optional[dict]:
+def muted_by(pulse_store: store.PulseStore, kind: str, profile: str, chat_id: str) -> dict | None:
     """The rule that closes this chat's items, if any (``chat_rules``;
     ``kind`` is kept for callers)."""
-    return next((rule for rule in chat_rules(pulse_store)
-                 if rule["chat_id"] and rule["chat_id"] == chat_id and rule["profile"] == profile), None)
+    return next(
+        (
+            rule
+            for rule in chat_rules(pulse_store)
+            if rule["chat_id"] and rule["chat_id"] == chat_id and rule["profile"] == profile
+        ),
+        None,
+    )
 
-
-# Cards ------------------------------------------------------------------------
-
-def add_card(pulse_store: store.PulseStore, *, kind: str, item: dict, level_name: str, news: str, why: str,
-             chat_title: str, now: float, learned: Optional[dict] = None, place: str = "", band: str = "",
-             looked: Sequence[str] = (), pick: Optional[dict] = None) -> int:
-    """The item's card for this news; the one already there when a crash
-    came between making it and closing the item. ``learned``: the biggest
-    part learning played in bringing it up (pulse_prefs' Learned.factor),
-    for its Why?; ``place`` and ``band``: where it came from and how soon
-    it was due as it came up, which its signals carry; ``looked``: what the
-    turn that told it looked up (pulse_tools labels), for its Why? too.
-    ``pick``: the news's pick (pulse_picks), which the card keeps for the
-    app to draw; its subject is the item."""
-    existing = pulse_store.card_for(kind, item["id"], news)
-    if existing is not None:
-        return existing
-    return pulse_store.add_card({
-        "kind": kind, "item_id": item["id"], "level": level_name, "title": _clip(item["text"], 300),
-        "quote": _clip(item["evidence"], 300), "news": news, "why": why, "profile": item["profile"],
-        "chat_id": item["chat_id"], "chat_title": _clip(chat_title, 120), "message_id": item["message_id"],
-        "created_at": now, "learned": factor_json(learned), "place": place, "band": band,
-        "looked": looked_json(looked), "look": picks.dumps(pick), "subject": f"item:{item['id']}"})
-
-
-def looked_json(looked: Sequence[str]) -> str:
-    """What a Pulse turn looked up, as a card keeps it: JSON, "" for nothing."""
-    return json.dumps(list(dict.fromkeys(looked))) if looked else ""
-
-
-def factor_json(factor: Any) -> str:
-    """A factor (pulse_prefs' Learned.factor) as a card or candidate keeps
-    it: JSON, "" for none."""
-    if isinstance(factor, str):
-        return factor
-    return json.dumps(factor, sort_keys=True) if isinstance(factor, dict) and factor else ""
-
-
-def factor_entry(factor: Any) -> Optional[dict]:
-    """A kept factor as the app reads it: {"scope", "value", "effect",
-    "useful", "votes"}, or None."""
-    try:
-        found = json.loads(factor) if isinstance(factor, str) and factor else factor
-    except ValueError:
-        return None
-    if not isinstance(found, dict) or found.get("scope") not in ("all",) + prefs.FEATURES:
-        return None
-    return {key: found.get(key) for key in ("scope", "value", "effect", "useful", "votes")}
-
-
-# A report or brief as it reached the Pulse chat, on the Pulse screen too.
-TURN_KINDS = ("report", "brief")
-TURN_NEWS_LIMIT = 6000
-
-
-def add_turn_card(pulse_store: store.PulseStore, *, kind: str, chat_id: str, chat_title: str, turn: Any,
-                  level_name: str, why: str, now: float, brief: str = "", looked: Sequence[str] = (),
-                  look: Optional[dict] = None) -> Optional[int]:
-    """The card for a delivered report or brief turn (``turn`` is its
-    pulse_hermes.TurnRows), once: the one already there for that reply.
-    ``brief``: a brief's attempt item id, which its held cards carry too.
-    ``looked``: what the turn looked up (pulse_tools labels). ``look``: a
-    brief's parts (pulse_brief.look) for apps that lay it out."""
-    if kind not in TURN_KINDS or not turn.reply or turn.reply_id is None or empty_turn(kind, turn.reply):
-        return None
-    existing = pulse_store.card_for_message(kind, turn.session_id, turn.reply_id)
-    if existing is not None:
-        return existing
-    news = turn.reply.strip()  # its lines and lists kept, unlike a follow-up's one-line news
-    if len(news) > TURN_NEWS_LIMIT:
-        news = news[:TURN_NEWS_LIMIT - 1] + "…"
-    return pulse_store.add_card({
-        "kind": kind, "item_id": None, "level": level_name, "news": news, "why": why,
-        "chat_id": turn.session_id or chat_id, "chat_title": _clip(chat_title, 120), "message_id": turn.reply_id,
-        "brief": brief, "created_at": now, "looked": looked_json(looked), "look": picks.dumps(look)})
-
-
-# A report item's line starts with its number ("1. [kind] ..."); a report
-# that says it has nothing (pulse_report.REPORT_TEXT's words) and has no item
-# brought nothing up.
-_REPORT_ITEM = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?\d+[.)]", re.MULTILINE)
-_REPORT_NOTHING = re.compile(r"nothing worth bringing up", re.IGNORECASE)
-
-
-def empty_turn(kind: str, reply: Optional[str]) -> bool:
-    """A report that brought nothing up: no card, it would only crowd the
-    ones that did. Nor does Hermes' status line for a turn its compaction
-    ended before the model ran, a report's or a brief's (compaction_skip)."""
-    if compaction_skip.notice((reply or "").strip()):
-        return True
-    return kind == "report" and bool(_REPORT_NOTHING.search(reply or "")) and not _REPORT_ITEM.search(reply or "")
-
-
-def drop_empty_turns(pulse_store: store.PulseStore) -> int:
-    """Takes away the cards of reports that brought nothing up, and any card
-    whose words were only Hermes' status line for a turn its compaction
-    ended (a report's, a brief's, a held pick's moment; made before those
-    stopped getting one)."""
-    return pulse_store.drop_cards([card["id"] for card in pulse_store.turn_cards()
-                                   if empty_turn(card["kind"], card["news"])])
-
-
-# One item of a report, as its own card (the report's lines, split).
-NOTICED = store.NOTICED
-NOTICED_NEWS_LIMIT = 1200
-
-
-def add_noticed_cards(pulse_store: store.PulseStore, *, turn: Any, lines: list[tuple[str, str, Optional[int]]],
-                      chat_id: str, chat_title: str, shown: Mapping[int, str], kinds: tuple[str, ...],
-                      item_chat_title: Callable[[dict], str], now: float, attempt: str = "",
-                      marks: tuple[str, ...] = (), keep: int = 50, links: Sequence[int] = (),
-                      found_in: Sequence[tuple[str, str]] = (), whys: Sequence[str] = (),
-                      levels: Sequence[str] = (), factors: Sequence[str] = (),
-                      attrs: Sequence[tuple[str, str]] = (), looked: Sequence[str] = (),
-                      looks: Sequence[str] = (), subjects: Sequence[str] = (),
-                      closing: Sequence[int] = ()) -> list[int]:
-    """A delivered report's items (its candidate list's picks, as
-    pulse_candidates.lines gives them) as cards, one each, all
-    at once, marked as ``add_cards`` marks them. An item drawn from a
-    remembered thing (its "#n", shown in the report; what replaced it since,
-    if anything) points at the chat that thing came from; one the report
-    found in a chat (``found_in``: each line's profile and chat, "" for none)
-    points at that chat; the rest point at the report in the Pulse chat.
-    Done and Do it work on all of them (``action_card``). ``whys``: each
-    line's reason (why now, where it came from), the card's Why?; a report
-    written without a candidate list has none. ``levels``: how loudly each
-    came up (pulse_candidates.levels: push, screen or brief); "screen" for
-    one without. ``factors``: the biggest part learning played in each
-    (pulse_candidates.factors), for its Why?; ``attrs``: each one's place
-    and band as it came up (pulse_candidates.card_attrs), which its signals
-    carry. ``shown``: the remembered items the report showed, each with
-    the kind it showed. A line's kind, if one of ``kinds``, is its card's
-    topic, but deadline only for a line naming a deadline the report showed,
-    as for a rating typed after it (pulse_report.ratings_after): a line the
-    report found, or one naming something else Pulse remembers, gets "other"
-    (pulse_dates.DEADLINE: a model's finds never make one). ``looked``: what
-    the turn looked up first (pulse_tools labels), on every card, for Why?.
-    ``item_chat_title`` gives a chat's title from its profile and chat_id.
-    ``looks``: each line's pick (pulse_picks, JSON; "" for none) and
-    ``subjects`` its subject: the card keeps both, its news is the pick's
-    words, and a pick that updates or closes an open card by its id does
-    that instead of adding one (in the same write). ``closing``: cards the
-    report's list closes besides, by picks that didn't come up."""
-    rows, row_links, updates, counted = [], [], [], []
-    # Every close first: a new incident about a card this report closes isn't
-    # held by it, whichever comes first in the report.
-    closes = picks.closed_in(pulse_store, [(picks.loads(looks[n]) if n < len(looks) else None,
-                                            subjects[n] if n < len(subjects) else "") for n in range(len(lines))], now)
-    closes += [target for target in closing if target not in closes]
-    for n, (kind, text, ref) in enumerate(lines):
-        current = pulse_store.current_item(ref) if ref is not None and ref in shown else None
-        item = pulse_store.item(current) if current is not None else None
-        profile, found = found_in[n] if n < len(found_in) else ("", "")
-        level_name = levels[n] if n < len(levels) and levels[n] in ("push", "screen", "brief") else "screen"
-        topic = kind if kind in kinds else "other"
-        if topic == dates.DEADLINE and (ref is None or shown.get(ref) != dates.DEADLINE):
-            topic = "other"
-        row: dict[str, Any] = {
-            "kind": NOTICED, "level": level_name, "topic": topic,
-            "news": _clip(text, NOTICED_NEWS_LIMIT), "why": whys[n] if n < len(whys) else "", "created_at": now,
-            "learned": factor_json(factors[n]) if n < len(factors) else "", "looked": looked_json(looked)}
-        if n < len(attrs):
-            row["place"], row["band"] = attrs[n]
-        if item is not None:
-            row.update(item_id=item["id"], title=_clip(item["text"], 300), quote=_clip(item["evidence"], 300),
-                       profile=item["profile"], chat_id=item["chat_id"], message_id=item["message_id"],
-                       chat_title=_clip(item_chat_title(item), 120))
-        elif found:
-            row.update(item_id=None, title=_clip(text, 300), profile=profile, chat_id=found,
-                       chat_title=_clip(item_chat_title({"profile": profile, "chat_id": found}), 120))
-        else:
-            row.update(item_id=None, title=_clip(text, 300), chat_id=turn.session_id or chat_id,
-                       message_id=turn.reply_id, chat_title=_clip(chat_title, 120))
-        pick = picks.loads(looks[n]) if n < len(looks) else None
-        subject = subjects[n] if n < len(subjects) else ""
-        link = links[n] if n < len(links) else None
-        if pick is None and looks:
-            counted.append("plain:no_pick")  # it came up with no pick behind it
-        if pick is not None:
-            row.update(look=picks.dumps(pick), subject=subject, news=_clip(picks.news(pick), NOTICED_NEWS_LIMIT))
-            action, target, why = picks.resolve(pulse_store, pick, subject, now, closes)
-            counted += [f"shape:{pick.get('shape')}"] + ([f"plain:{pick['dropped']}"] if pick.get("dropped") else [])
-            if why:
-                # Named as decide counts them (pulse_candidates.decide).
-                counted.append("held_open_subject" if why == picks.HOLD
-                               else f"dropped:{why}" if action == picks.DROP else f"{action}:{why}")
-            if action == picks.CLOSE and target is not None:
-                counted.append("close")
-                continue
-            if action == picks.DROP:
-                continue
-            if action == picks.UPDATE and target is not None:
-                card = pulse_store.card(target)
-                if card is not None:
-                    # A second update to the same card in this report builds
-                    # on the first (its run history kept), in its place.
-                    earlier = next((n for n, (t, _) in enumerate(updates) if t == target), None)
-                    if earlier is not None:
-                        card = {**card, "look": updates[earlier][1]["look"],
-                                "subject": updates[earlier][1].get("subject") or card.get("subject") or ""}
-                    update = (target, {**picks.updated_card(card, pick, subject), "fallback": row, "link": link})
-                    if earlier is not None and "subject" in updates[earlier][1] and "subject" not in update[1]:
-                        update[1]["subject"] = updates[earlier][1]["subject"]
-                    if earlier is not None:
-                        updates[earlier] = update
-                    else:
-                        updates.append(update)
-                    counted.append("update")
-                    continue
-        rows.append(row)
-        row_links.append(link)
-    ids = pulse_store.add_cards(rows, attempt=attempt, marks=marks, keep=keep,
-                                links=row_links if links else (), updates=updates, closes=closes, now=now)
-    # Counted once: a tick that finds the attempt already landed (another
-    # process's) adds nothing and counts nothing; one whose picks all
-    # dropped had nothing to add and still counts them.
-    if ids or closes or not (rows or updates):
-        picks.count(pulse_store, now, counted)
-    return ids
-
-
-def left_out_card(pulse_store: store.PulseStore, found: dict, *, kinds: tuple[str, ...], now: float,
-                  item_chat_title: Callable[[dict], str]) -> dict[str, Any]:
-    """The card for something a report left out that the user brought up
-    (pulse_control.bring_up): a report card shown without a push, as
-    ``add_noticed_cards`` makes one from ``found``, its journaled
-    candidate, keeping its reason, the part learning played and how it came
-    up. One from no chat points at none, so Do it starts a new chat."""
-    kind = found["kind"]
-    row: dict[str, Any] = {
-        "kind": NOTICED, "level": "screen", "topic": kind if kind in kinds else "other",
-        "news": _clip(found["text"], NOTICED_NEWS_LIMIT), "why": found["why"] or "", "created_at": now,
-        "learned": found["factor"] or "", "place": found["place"] or "", "band": found["band"] or ""}
-    current = pulse_store.current_item(found["item_id"]) if found["item_id"] is not None else None
-    item = pulse_store.item(current) if current is not None else None
-    if item is not None:
-        row.update(item_id=item["id"], title=_clip(item["text"], 300), quote=_clip(item["evidence"], 300),
-                   profile=item["profile"], chat_id=item["chat_id"], message_id=item["message_id"],
-                   chat_title=_clip(item_chat_title(item), 120))
-    elif found["chat_id"]:
-        row.update(item_id=None, title=_clip(found["text"], 300), profile=found["profile"], chat_id=found["chat_id"],
-                   chat_title=_clip(item_chat_title({"profile": found["profile"], "chat_id": found["chat_id"]}), 120))
-    else:
-        row.update(item_id=None, title=_clip(found["text"], 300))
-    # Its subject, so the next report's hold sees it, and its pick, as the
-    # report would have carded it (a new card: the incident it named may
-    # have moved on since).
-    row["subject"] = str(found.get("subject") or "")
-    pick = picks.loads(found.get("pick"))
-    if pick is not None:
-        row.update(look=picks.dumps({**pick, "incident": {"card": "new"}}),
-                   news=_clip(picks.news(pick), NOTICED_NEWS_LIMIT))
-    return row
-
-
-def card_entry(card: dict, done: Optional[dict] = None, acted_at: Optional[float] = None) -> dict[str, Any]:
-    """``done``: its done mark, as ``done_marks`` gives it. ``acted_at``:
-    when Do it was last tapped on it, as ``acted_at`` gives it, or None: the
-    app keeps a card tapped Do it on up, in progress, until it's done, put
-    away or back (notifier issue 1234). ``learned``: the
-    biggest part learning played in bringing it up (``factor_entry``), or
-    None. ``back``: why it came back after a Do it that stalled
-    (pulse_followup.UNSENT, NOT_DONE, or ""), and ``back_acted_at`` when
-    that Do it was tapped, so the app can say so in its own language."""
-    entry = {key: card[key] for key in ("id", "kind", "item_id", "level", "title", "quote", "news", "why", "profile",
-                                        "chat_id", "chat_title", "message_id", "topic", "created_at", "seen_at",
-                                        "briefed_at", "brief", "dismissed_at", "rest_until", "rating", "reason",
-                                        "rated_at", "back", "back_acted_at")}
-    return {**entry, "done_at": done["done_at"] if done else None, "done_by": done["done_by"] if done else "",
-            "acted_at": acted_at,
-            "learned": factor_entry(card.get("learned")), "looked": store.looked_labels(card.get("looked"))}
-
-
-# Done -------------------------------------------------------------------------
-
-# Who closed an item the user marked done on the Pulse screen; Undo only puts
-# back an item this still holds closed.
-DONE_BY = "user: done on the Pulse screen"
-# Pulse marked it, having read the chat get it done after Do it (pulse_followup).
-ACT_DONE_BY = "pulse: done in the chat after Do it"
-# Pulse marked it, having read it get done while the card waited for the brief.
-HELD_DONE_BY = "pulse: done before the morning brief"
-RESTED_DONE_BY = "pulse: done before it came back from Not now"
-# A follow-up's check found it done ("<CHECKED_BY>: <why>", pulse_followup).
-CHECKED_BY = "pulse follow-up check"
-# Pulse closed a promise or a watch by telling the user ("<TOLD_BY>", or with
-# its level: "<TOLD_BY> (screen)"): the news was the follow-up itself.
-TOLD_BY = "pulse follow-up"
-
-
-def told(closed_by: Any) -> bool:
-    """Whether an item was closed by Pulse telling the user (``TOLD_BY``)."""
-    return isinstance(closed_by, str) and (closed_by == TOLD_BY or closed_by.startswith(f"{TOLD_BY} ("))
-
-
-def action_card(pulse_store: store.PulseStore, card_id: Any) -> dict:
-    """The card ``card_id`` names, if Done and Do it take it (a follow-up or
-    a report item, whether or not something remembered is behind it), or
-    Invalid("card")."""
-    card = pulse_store.card(card_id) if isinstance(card_id, int) and not isinstance(card_id, bool) else None
-    if card is None or card["kind"] not in ("followup", NOTICED):
-        raise Invalid("card")
-    return card
-
-
-def done(pulse_store: store.PulseStore, card_id: Any, is_done: Any, *, now: float) -> bool:
-    """Marks a card done, or takes the mark off (Undo); whether it changed.
-    Done closes the promise behind it as done and stops its checks, without
-    a rating: Pulse was right to bring it up, the user just hadn't said. A
-    report item Pulse found on its own has nothing behind it: Done marks the
-    card, which the next report reads (pulse_candidates.recent_section).
-    Undo puts the promise and its checks back as they were; taking off a
-    mark Pulse made, it keeps Pulse from marking the card again from its
-    chat (pulse_followup.read_first)."""
-    card = action_card(pulse_store, card_id)
-    if not isinstance(is_done, bool):
-        raise Invalid("done")
-    if is_done:
-        return pulse_store.mark_done(card["id"], card["item_id"], closed_by=DONE_BY, now=now)
-    return pulse_store.unmark_done(card["id"], card["item_id"],
-                                   closed_by=(DONE_BY, ACT_DONE_BY, HELD_DONE_BY, RESTED_DONE_BY), now=now)
-
-
-# Not now ----------------------------------------------------------------------
-
-def dismiss(pulse_store: store.PulseStore, card_id: Any, dismissed: Any, *, now: float,
-            rest_until: Optional[float] = None) -> bool:
-    """Swipes a card away ("Not now"), or puts it back; whether it changed.
-    Nothing is learned: the kind keeps its loudness and no rating counts.
-    With ``rest_until`` (pulse_followup.rest_time: later today, tomorrow or
-    next week) the card comes back as new at that time, its chat read first
-    (pulse_followup.return_rested, check_rested), and the remembered thing
-    behind it rests until then; without one it stays away, and the thing
-    rests a week (pulse_report.DISMISS_REST_S). A held card swiped away
-    stays out of the morning brief while it's away."""
-    card = pulse_store.card(card_id) if isinstance(card_id, int) and not isinstance(card_id, bool) else None
-    if card is None:
-        raise Invalid("card")
-    if not isinstance(dismissed, bool):
-        raise Invalid("dismissed")
-    return pulse_store.dismiss_card(card["id"], dismissed, now, rest_until if dismissed else None)
-
-
-# Rating -----------------------------------------------------------------------
-
-class Invalid(ValueError):
-    """A rating Pulse doesn't take: ``field`` names what's wrong."""
-
-    def __init__(self, field: str) -> None:
-        super().__init__(field)
-        self.field = field
-
-
-def _lesson(pulse_store: store.PulseStore, kind: str, what: str, *, value: str = "", card: Optional[dict] = None,
-            cause: str, now: float, unless: tuple = (), limit: int = 0,
-            chat: Optional[tuple[str, str]] = None) -> Optional[dict]:
-    """The lesson added, or None when ``limit`` like it are in force already
-    (or, for a level, when the kind is at that level already). ``chat``: a
-    rule's (profile, chat id), when it isn't the card's own."""
-    profile, chat_id = chat if chat is not None else ((card["profile"], card["chat_id"]) if card else ("", ""))
-    row = {"kind": kind, "what": what, "value": value, "profile": profile if card or chat else "",
-           "chat_id": chat_id if what == RULE else "", "card_id": card["id"] if card else None,
-           "cause": cause, "created_at": now}
-    changes_from = DEFAULT_LEVELS.get(kind, "push") if what == LEVEL else None
-    lesson_id = pulse_store.add_lesson(row, unless=unless, limit=limit, changes_from=changes_from)
-    if lesson_id is None:
-        return None
-    row["id"] = lesson_id
-    return row
-
-
-def set_level(pulse_store: store.PulseStore, kind: str, level_name: str, now: float, *,
-              cause: str = SET, card: Optional[dict] = None) -> Optional[dict]:
-    """Sets the kind's level, a ceiling (the user's, or "too often" with
-    ``card``); the lesson, or None when it's there already. Only the
-    levels of follow-ups, deadlines and next steps are set by the user
-    (DEFAULT_LEVELS); "too often" sets a report kind's."""
-    if not isinstance(kind, str) or (kind not in DEFAULT_LEVELS and (cause == SET or not kind)):
-        raise Invalid("kind")
-    if not isinstance(level_name, str) or level_name not in LEVELS:
-        raise Invalid("level")
-    if level(pulse_store, kind) == level_name:
-        return None
-    return _lesson(pulse_store, kind, LEVEL, value=level_name, card=card, cause=cause, now=now)
-
-
-def lesson_kind(card: dict) -> str:
-    """The kind a card's reasons teach about: a follow-up's, or a report
-    item's own kind (its topic)."""
-    return (card["topic"] or "other") if card["kind"] == NOTICED else card["kind"]
-
-
-def source_chat(pulse_store: store.PulseStore, card: dict) -> Optional[tuple[str, str]]:
-    """The chat a card's thing came from, as (profile, chat id): a
-    follow-up's, a report item's candidate's (none when it came from the
-    calendar, reminders or notes), or once the journal no longer has it, the
-    chat of the remembered thing behind it or the one it was found in (the
-    card points there, with no message of Pulse's turn). None when there's
-    no chat."""
-    if card["kind"] != NOTICED:
-        return (card["profile"], card["chat_id"]) if card["chat_id"] else None
-    found = pulse_store.card_candidate(card["id"])
-    if found is not None:
-        return (found["profile"], found["chat_id"]) if found["chat_id"] else None
-    in_chat = card["item_id"] is not None or card["message_id"] is None
-    return (card["profile"], card["chat_id"]) if in_chat and card["chat_id"] else None
-
-
-def rate(pulse_store: store.PulseStore, card_id: Any, rating: Any, reason: Any = "", *,
-         now: float, zone: Any = None, rest_until: Optional[float] = None) -> list[dict]:
-    """Records a rating (a signal pulse_prefs learns from, slowly) and acts
-    on its reason at once; the lessons it made. Rating a card again replaces
-    its signal; lessons an earlier rating made stay until undone. "Wrong
-    time" swipes the card away until ``rest_until``
-    (pulse_followup.wrong_time_rest), and closes the part of the day it
-    pushed in, in ``zone``, for its kind."""
-    card = pulse_store.card(card_id) if isinstance(card_id, int) and not isinstance(card_id, bool) else None
-    if card is None:
-        raise Invalid("card")
-    if rating not in RATINGS:
-        raise Invalid("rating")
-    reason = reason or ""
-    if reason not in ("",) + REASONS or (reason and rating != "down"):
-        raise Invalid("reason")
-    if card["kind"] not in DEFAULT_LEVELS and card["kind"] != NOTICED:  # checked before the rating is kept
-        raise Invalid("card")
-    while not pulse_store.rate_card(card, rating=rating, reason=reason, now=now):
-        card = pulse_store.card(card["id"])  # rated meanwhile: count from what it says now
-        if card is None:
-            raise Invalid("card")
-    if reason == WRONG_TIME and rest_until is not None:
-        pulse_store.dismiss_card(card["id"], True, now, rest_until)
-    if card["rating"] == rating and card["reason"] == reason:
-        return []
-    kind = lesson_kind(card)
-    made: list[dict] = []
-    if reason == "not_relevant":
-        chat = source_chat(pulse_store, card)
-        if chat is not None:  # a rule needs a chat: one from the calendar or notes counts as the thumb only
-            made.append(_lesson(pulse_store, card["kind"], RULE, value=_clip(card["title"] or card["news"], TOPIC_LIMIT),
-                                card=card, cause="not relevant", now=now, unless=("profile", "chat_id", "value"),
-                                limit=1, chat=chat))
-    elif reason == "already_knew":
-        made.append(_lesson(pulse_store, kind, SEEN, card=card, cause="already knew", now=now, limit=1))
-    elif reason == "too_late":
-        sooner = _lesson(pulse_store, kind, SOONER_LESSON, card=card, cause="too late", now=now, limit=MAX_SOONER)
-        made.append(sooner)
-        if sooner and kind == "followup":  # checks already booked come sooner too
-            pulse_store.sooner_followups(SOONER, now)
-    elif reason == "too_often" and LEVELS.index(level(pulse_store, kind)) < LEVELS.index("brief"):
-        made.append(set_level(pulse_store, kind, "brief", now, cause=TOO_OFTEN, card=card))
-    elif reason == WRONG_TIME and card["level"] == "push" and zone is not None:
-        # Only a push came at a time: a card on the screen or in the brief waited for the user.
-        made.append(_lesson(pulse_store, kind, PART, value=hours.part_of(pulse_store, zone, float(card["created_at"])),
-                            card=card, cause="wrong time", now=now, unless=("value",), limit=1))
-    return made
-
-
-def undo(pulse_store: store.PulseStore, lesson_id: Any, now: float) -> bool:
-    if not isinstance(lesson_id, int) or isinstance(lesson_id, bool):
-        raise Invalid("lesson")
-    return pulse_store.undo_lesson(lesson_id, now)
-
-
-RESET_VALUE_LIMIT = 300
-# The places a reset can name, as pulse_prefs.place writes them.
-_RESET_PLACE = re.compile(r"chat:[^:]*:.+|area:.+|source:.+", re.S)
-
-
-def _plain(text: str) -> bool:
-    """No control characters (the C0 set, DEL and the C1 set, which the CLI
-    and the app would otherwise echo back), and nothing UTF-8 can't carry
-    (an unpaired surrogate from JSON)."""
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return not any(ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f for ch in text)
-
-
-def reset(pulse_store: store.PulseStore, scope: Any, value: Any, now: float) -> dict:
-    """Forgets what learning holds about one thing (pulse_prefs.forget): a
-    kind, a place or a timing (``scope`` "kind", "place" or "timely", with
-    the attribute's value as pulse_prefs.preferences gives it), a kind's
-    loudness ("loud", with the kind), or everything ("everything", no
-    value). The lesson; undoing it counts the signals again."""
-    if not isinstance(scope, str) or scope not in prefs.RESET_SCOPES:
-        raise Invalid("scope")
-    value = value if isinstance(value, str) else None
-    if value is None or (scope == prefs.EVERYTHING) != (value == "") or len(value) > RESET_VALUE_LIMIT \
-            or not _plain(value) or (scope == "timely" and value not in ("yes", "no")) \
-            or (scope == "place" and not _RESET_PLACE.fullmatch(value)):
-        raise Invalid("value")
-    row = _lesson(pulse_store, scope, RESET, value=value, cause="reset", now=now)
-    assert row is not None  # no limit: always added
-    return row
-
-
-# Listing ----------------------------------------------------------------------
 
 def describe(lesson: dict) -> str:
     kind = KIND_NAMES.get(lesson["kind"], lesson["kind"])
@@ -696,7 +261,7 @@ def describe(lesson: dict) -> str:
     if what == LEVEL:
         text = f"{kind}: {LEVEL_NAMES.get(lesson['value'], lesson['value'])}"
     elif what == RULE:
-        text = f"{kind}: no updates about \"{lesson['value']}\""
+        text = f'{kind}: no updates about "{lesson["value"]}"'
     elif what == SOONER_LESSON:
         text = f"{kind}: check sooner"
     elif what == SEEN:
@@ -704,14 +269,17 @@ def describe(lesson: dict) -> str:
     elif what == PART:
         text = f"{kind}: no pushes {PART_WORDS.get(lesson['value'], lesson['value'])}"
     elif what == RESET:
-        return "Forgot everything learned before this" if lesson["kind"] == prefs.EVERYTHING \
+        return (
+            "Forgot everything learned before this"
+            if lesson["kind"] == prefs.EVERYTHING
             else f"Forgot what was learned about {preference_words(lesson['kind'], lesson['value'], lesson.get('chat_title'))}"
+        )
     else:
         text = f"{kind}: {what}"
     return text + (f" ({lesson['cause']})" if lesson["cause"] and lesson["cause"] != "set" else "")
 
 
-def preference_words(scope: str, value: str, chat_title: Optional[str] = None) -> str:
+def preference_words(scope: str, value: str, chat_title: str | None = None) -> str:
     """What a preference or a reset is about, in words for `pulse learned`;
     ``chat_title``: a chat place's title, when it's known."""
     if scope == prefs.LOUD:
@@ -721,16 +289,31 @@ def preference_words(scope: str, value: str, chat_title: Optional[str] = None) -
     if scope == "timely":
         return prefs.TIMELY_WORDS.get(value, value)
     if scope == "place":
-        return (f"things from {chat_title or 'a chat'}" if value.startswith("chat:")
-                else f"things about {value[5:]}" if value.startswith("area:")
-                else f"things from {SOURCE_NAMES.get(value[7:], value[7:])}" if value.startswith("source:") else value)
+        return (
+            f"things from {chat_title or 'a chat'}"
+            if value.startswith("chat:")
+            else f"things about {value[5:]}"
+            if value.startswith("area:")
+            else f"things from {SOURCE_NAMES.get(value[7:], value[7:])}"
+            if value.startswith("source:")
+            else value
+        )
     return "what Pulse brings up" if scope == "all" else value
 
 
 def lesson_entry(lesson: dict) -> dict[str, Any]:
-    return {"id": lesson["id"], "kind": lesson["kind"], "what": lesson["what"], "value": lesson["value"],
-            "chat_id": lesson["chat_id"], "profile": lesson["profile"], "card_id": lesson["card_id"],
-            "cause": lesson["cause"], "created_at": lesson["created_at"], "text": describe(lesson)}
+    return {
+        "id": lesson["id"],
+        "kind": lesson["kind"],
+        "what": lesson["what"],
+        "value": lesson["value"],
+        "chat_id": lesson["chat_id"],
+        "profile": lesson["profile"],
+        "card_id": lesson["card_id"],
+        "cause": lesson["cause"],
+        "created_at": lesson["created_at"],
+        "text": describe(lesson),
+    }
 
 
 def learned(pulse_store: store.PulseStore) -> list[dict]:
@@ -741,8 +324,11 @@ def learned(pulse_store: store.PulseStore) -> list[dict]:
     for lesson in pulse_store.lessons(what=LEVEL):
         if lesson["cause"] not in STEPPED:
             current[lesson["kind"]] = lesson["id"]
-    return [lesson_entry(lesson) for lesson in reversed(pulse_store.lessons())
-            if lesson["what"] != LEVEL or current.get(lesson["kind"]) == lesson["id"]]
+    return [
+        lesson_entry(lesson)
+        for lesson in reversed(pulse_store.lessons())
+        if lesson["what"] != LEVEL or current.get(lesson["kind"]) == lesson["id"]
+    ]
 
 
 def levels(pulse_store: store.PulseStore) -> dict[str, str]:

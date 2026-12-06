@@ -28,12 +28,46 @@ in a list.
 from __future__ import annotations
 
 import json
-import math
 import re
-from datetime import date, datetime, timezone
-from typing import Any, Collection, Iterable, Mapping, Optional, Sequence
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime
+from typing import Any, cast
 
 from ... import card_schema  # ty: ignore[import-not-found]
+from .pick_facts import _CALENDAR_SUBJECT as _CALENDAR_SUBJECT
+from .pick_facts import _KEEPS_STEP as _KEEPS_STEP
+from .pick_facts import _MEETING_LINK as _MEETING_LINK
+from .pick_facts import _ONTO_CALENDAR as _ONTO_CALENDAR
+from .pick_facts import _PLAIN_NUMBER as _PLAIN_NUMBER
+from .pick_facts import _REMINDER as _REMINDER
+from .pick_facts import CALENDAR_CARD_SUBJECT as CALENDAR_CARD_SUBJECT
+from .pick_facts import FAILING_STATES as FAILING_STATES
+from .pick_facts import JOB_SUBJECT as JOB_SUBJECT
+from .pick_facts import JOIN as JOIN
+from .pick_facts import REPEAT_SHARE as REPEAT_SHARE
+from .pick_facts import SHORT_DETAIL as SHORT_DETAIL
+from .pick_facts import _facts as _facts
+from .pick_facts import _number as _number
+from .pick_facts import _onto_calendar as _onto_calendar
+from .pick_facts import _url as _url
+from .pick_facts import calendar_event_id as calendar_event_id
+from .pick_facts import calendar_look as calendar_look
+from .pick_facts import from_calendar as from_calendar
+from .pick_facts import meeting_link as meeting_link
+from .pick_facts import off_calendar as off_calendar
+from .pick_facts import unbacked_failing as unbacked_failing
+from .pick_resolution import CARD_KINDS as CARD_KINDS
+from .pick_resolution import DATE_SUBJECTS as DATE_SUBJECTS
+from .pick_resolution import DROP as DROP
+from .pick_resolution import DUE_AGAIN as DUE_AGAIN
+from .pick_resolution import HOLD as HOLD
+from .pick_resolution import HOLD_S as HOLD_S
+from .pick_resolution import ITEM_SUBJECT as ITEM_SUBJECT
+from .pick_resolution import OPEN_SUBJECT as OPEN_SUBJECT
+from .pick_resolution import closed_in as closed_in
+from .pick_resolution import resolve as resolve
+from .pick_resolution import same_subject as same_subject
+from .pick_resolution import updated_card as updated_card
 
 PLAIN = "plain"
 DRAWN = "drawn"
@@ -66,8 +100,13 @@ BETTER = ("up", "down")
 RUN_RESULTS = ("ok", "fail")
 # What a drawn body may be: the chat's cards that show something, never a
 # question, a form or a live card (a Pulse card's buttons are its actions).
-DRAWN_TYPES = card_schema.INFO_TYPES + card_schema.MEDIA_TYPES + card_schema.PLACE_TYPES + (
-    "table", "timeline", "checklist", "list", "progress", "callout") + card_schema.COMPOSED_TYPES
+DRAWN_TYPES = (
+    card_schema.INFO_TYPES
+    + card_schema.MEDIA_TYPES
+    + card_schema.PLACE_TYPES
+    + ("table", "timeline", "checklist", "list", "progress", "callout")
+    + card_schema.COMPOSED_TYPES
+)
 
 CARD_PREFIX = "pc_"
 NEW = "new"
@@ -90,7 +129,7 @@ def card_id_text(card_id: int) -> str:
     return f"{CARD_PREFIX}{int(card_id)}"
 
 
-def card_id(value: Any) -> Optional[int]:
+def card_id(value: Any) -> int | None:
     """The card a "pc_<id>" names; None for anything else."""
     if not isinstance(value, str):
         return None
@@ -107,7 +146,7 @@ def _text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
     text = " ".join(card_schema.clean_text(value).split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _day(value: Any, clock: bool = False) -> str:
@@ -129,10 +168,63 @@ def _day(value: Any, clock: bool = False) -> str:
 
 
 # Words in a date's "whose" that name nobody (the user themselves).
-NOBODY = frozenset({"", "your", "you", "yours", "my", "me", "mine", "our", "ours", "we", "user", "the user",
-                    "their", "theirs", "his", "her", "hers"})
-_STOP = frozenset("a an and are as at be both by for from has have in is it its of on or so that the their this "
-                  "to was were will with you your".split())
+NOBODY = frozenset(
+    {
+        "",
+        "your",
+        "you",
+        "yours",
+        "my",
+        "me",
+        "mine",
+        "our",
+        "ours",
+        "we",
+        "user",
+        "the user",
+        "their",
+        "theirs",
+        "his",
+        "her",
+        "hers",
+    }
+)
+_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "both",
+        "by",
+        "for",
+        "from",
+        "has",
+        "have",
+        "in",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "so",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "was",
+        "were",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
+)
 
 
 def _stems(text: str) -> list[str]:
@@ -152,254 +244,6 @@ def repeats(detail: str, line: str) -> bool:
     if len(words) < SHORT_DETAIL:
         return all(word in said for word in words)
     return sum(word in said for word in words) / len(words) >= REPEAT_SHARE
-
-
-REPEAT_SHARE = 0.6
-# Fewer words than this (stop words aside): dropped only when every one is in the line.
-SHORT_DETAIL = 5
-
-
-_PLAIN_NUMBER = re.compile(r"[+-]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?")
-
-
-def _number(value: Any) -> Optional[float | int]:
-    """A finite number, or a string that's only one ("91", "1,204.5"), as
-    an int when it's whole; None otherwise. A comma is read only as a
-    thousands mark between groups of three: "1.204,50" could be 1204.5 or
-    1.2045, so it's no number here rather than a wrong one."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        if not _PLAIN_NUMBER.fullmatch(value.strip()):
-            return None
-        value = float(value.strip().replace(",", ""))
-    if not isinstance(value, (int, float)):
-        return None
-    try:
-        # A whole number too big for a float is no number a card can show.
-        if not math.isfinite(float(value)):
-            return None
-    except OverflowError:
-        return None
-    return int(value) if float(value).is_integer() and abs(value) < 1e15 else float(value)
-
-
-def _facts(shape: str, facts: Any, drawn_types: Sequence[str]) -> tuple[Optional[dict], str]:
-    """``facts`` checked for ``shape``: (the facts kept, "") or (None, why
-    they don't hold up)."""
-    if shape == PLAIN:
-        return {}, ""
-    if shape in GATED_SHAPES and shape not in drawn_types:
-        return None, "shape_not_drawn"
-    if not isinstance(facts, dict):
-        return None, "no_facts"
-    if shape == "date":
-        day = _day(facts.get("day"))
-        if not day:
-            return None, "bad_day"
-        whose = _text(facts.get("whose"), FACT_LIMIT)
-        # "your" or "the user" names nobody: the tile shows only a name.
-        return {"day": day, "what": _text(facts.get("what"), FACT_LIMIT),
-                "whose": "" if re.sub(r"['’]s$", "", whose.lower().strip(" .")) in NOBODY else whose}, ""
-    if shape == "due":
-        due = _day(facts.get("due"), clock=True)
-        if not due:
-            return None, "bad_due"
-        noticed = _day(facts.get("noticed"))
-        # Noticed the day it's due, a bar from it to the due day says nothing.
-        return {"due": due, **({"noticed": noticed} if noticed and noticed < due[:10] else {})}, ""
-    if shape == "runs":
-        results = facts.get("results")
-        if not isinstance(results, list) or not results or any(r not in RUN_RESULTS for r in results):
-            return None, "bad_runs"
-        return {"job": _text(facts.get("job"), FACT_LIMIT), "results": list(results[-MAX_RUNS:])}, ""
-    if shape == "promise":
-        said = _text(facts.get("said"), SAY_LIMIT)
-        if not said:
-            return None, "no_words"
-        return {"said": said, **{key: _text(facts.get(key), FACT_LIMIT) for key in ("person", "where", "when")}}, ""
-    if shape == "status":
-        label, state = _text(facts.get("label"), FACT_LIMIT), facts.get("state")
-        if not label or state not in STATES:
-            return None, "bad_status"
-        return {"label": label, "state": state}, ""
-    if shape == "steps":
-        names, at = facts.get("names"), facts.get("at")
-        if (not isinstance(names, list) or not 2 <= len(names) <= MAX_STEPS
-                or not all(isinstance(n, str) and n.strip() for n in names)
-                or not isinstance(at, int) or isinstance(at, bool) or not 0 <= at < len(names)):
-            return None, "bad_steps"
-        return {"names": [_text(n, 40) for n in names], "at": at}, ""
-    if shape == NUMBER:
-        label, value = _text(facts.get("label"), FACT_LIMIT), _number(facts.get("value"))
-        if not label or value is None:
-            return None, "bad_number"
-        kept: dict[str, Any] = {"label": label, "value": value, "unit": _text(facts.get("unit"), UNIT_LIMIT)}
-        for key in ("was", "limit"):
-            if (number := _number(facts.get(key))) is not None:
-                kept[key] = number
-        if facts.get("better") in BETTER:
-            kept["better"] = facts["better"]
-        return kept, ""
-    if shape == WAITING:
-        person, what = _text(facts.get("person"), FACT_LIMIT), _text(facts.get("what"), FACT_LIMIT)
-        if not person or not what:
-            return None, "bad_waiting"
-        since = _day(facts.get("since"))
-        return {"person": person, "what": what, **({"since": since} if since else {})}, ""
-    if shape == FOUND:
-        found = {key: _text(facts.get(key), FACT_LIMIT) for key in ("asked", "answer", "where")}
-        if not all(found.values()):
-            return None, "bad_found"
-        return found, ""
-    if shape == DRAWN:
-        body = facts.get("body")
-        kind = body.get("type") if isinstance(body, dict) else None
-        if kind not in DRAWN_TYPES or kind not in drawn_types:
-            return None, "body_type"
-        card = card_schema.normalize_card(body)
-        card = card_schema.without_actions(card) if card is not None else None
-        if card is None:
-            return None, "bad_body"
-        card.pop("live", None)
-        return {"body": card}, ""
-    return None, "unknown_shape"
-
-
-def _url(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    url = value.strip()
-    if (not url or len(url) > 2000 or not url.startswith(card_schema.OPEN_SCHEMES)
-            or card_schema._OPEN_BANNED.search(url)):
-        return ""
-    return url
-
-
-# A calendar entry's key as the model gives it (pulse_report.phone_context)
-# and as a card keeps it (pulse_candidates.EVENT), and the button words
-# that would put it on, or check it against, the calendar it came from.
-# Moving or cancelling it is a real step and stays.
-_CALENDAR_SUBJECT = re.compile(r"v\d+")
-CALENDAR_CARD_SUBJECT = "event:"
-_ONTO_CALENDAR = re.compile(r"\b(?:calendar|schedule)\b|\bblock\b.*\btime\b", re.IGNORECASE)
-# A reminder for the user (the entry has its own alerts), never one for
-# someone else, such as a draft "Remind Mara to confirm". A keep-word in it
-# ("Remind me to reschedule it") is still a reminder.
-_REMINDER = re.compile(r"\bremind(?:ed|ing)? (?:me|us)\b|\breminders?\b", re.IGNORECASE)
-_KEEPS_STEP = re.compile(r"\b(?:reschedul\w*|cancel\w*|mov(?:e|es|ed|ing)|shift\w*)\b", re.IGNORECASE)
-
-
-def _onto_calendar(action: Mapping[str, Any]) -> bool:
-    if action.get("does") == OPEN:  # a link to the entry only shows it
-        return False
-    # A draft's text is a message to someone else: their calendar, or a
-    # reminder they're asked for, isn't the user's entry.
-    words = " ".join(str(action.get(key) or "") for key in ("label", "say"))
-    # A draft is a message to someone else: "Send Mara a reminder" is theirs.
-    if action.get("does") != DRAFT and _REMINDER.search(words):
-        return True
-    return bool(_ONTO_CALENDAR.search(words)) and not _KEEPS_STEP.search(words)
-
-
-def from_calendar(subject: Any, event: Any = "") -> bool:
-    """Whether a pick or card is about a calendar entry: by the model's key
-    ("v1", as its subject or event) or by a card's "event:" subject."""
-    for key in (subject, event):
-        key = str(key or "").strip().lower()
-        if _CALENDAR_SUBJECT.fullmatch(key) or key.startswith(CALENDAR_CARD_SUBJECT):
-            return True
-    return False
-
-
-def off_calendar(actions: Any) -> list:
-    """``actions`` without a button to put a calendar entry on the calendar
-    it was read from."""
-    return [action for action in actions if not (isinstance(action, Mapping) and _onto_calendar(action))] \
-        if isinstance(actions, list) else []
-
-
-# A meeting's join link in a calendar entry's link, place or notes: Teams,
-# Zoom, Google Meet, Webex (Eric, 2026-12-03: a meeting card's Do it had
-# nothing to do; Join does).
-_MEETING_LINK = re.compile(
-    r"https://(?:[\w-]+\.)?(?:teams\.microsoft\.com/l/meetup-join/|teams\.live\.com/meet/|zoom\.us/[jw]/|"
-    r"meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}|[\w-]+\.webex\.com/(?:meet|join|[\w.-]+/j\.php))[^\s\"'<>]*",
-    re.IGNORECASE)
-JOIN = "Join"
-
-
-def calendar_event_id(subject: Any) -> str:
-    """The entry id in a card's "event:<id>:<day>" subject, "" for another."""
-    text = str(subject or "")
-    if not text.startswith(CALENDAR_CARD_SUBJECT):
-        return ""
-    rest = text[len(CALENDAR_CARD_SUBJECT):]
-    head, _, day = rest.rpartition(":")
-    return head if head and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else rest
-
-
-def meeting_link(event: Optional[Mapping[str, Any]]) -> str:
-    """The first join link in a calendar entry, "" when it has none."""
-    if not event:
-        return ""
-    for key in ("url", "location", "notes"):
-        found = _MEETING_LINK.search(str(event.get(key) or ""))
-        if found:
-            return _url(found.group(0).rstrip(".,;)>]"))
-    return ""
-
-
-def calendar_look(shown: dict, event: Optional[Mapping[str, Any]]) -> dict:
-    """A calendar entry's card as the feed shows it (Eric, 2026-12-03:
-    calendar cards are reminders). With no named step (an ask), it's
-    "reminder": the apps offer no Do it, only Done and Not now, since
-    there's nothing to do but go; with a join link and room for a button,
-    Join opens it."""
-    actions = list(shown.get("actions") or [])
-    if not any(action.get("does") == ASK for action in actions if isinstance(action, Mapping)):
-        shown = {**shown, "reminder": True}
-    link = meeting_link(event)
-    if (link and len(actions) < MAX_ACTIONS
-            and not any(isinstance(action, Mapping) and action.get("does") == OPEN for action in actions)):
-        shown = {**shown, "actions": actions + [{"label": JOIN, "does": OPEN, "url": link}]}
-    return shown
-
-
-JOB_SUBJECT = "job:"
-FAILING_STATES = ("warn", "fail")
-
-
-def unbacked_failing(subject: Any, pick: Any, health: Mapping[str, str]) -> str:
-    """Why a pick's failing status or runs can't stand, "" when it can.
-
-    ``health`` is what the report's job list said of each job it showed, by
-    the job's lasting subject ("job:<profile>:<id>", pulse_report.cron_jobs):
-    "" for one running fine, its ``job_health`` words for one that fails, and
-    nothing for a job the list didn't show. A pick that names one as "warn" or
-    "fail" while the list shows it fine read a failed tool call in a chat as a
-    failing job — a read at a wrong path fails while the file is there.
-    """
-    if not isinstance(pick, Mapping):
-        return ""
-    facts = pick.get("facts")
-    if not isinstance(facts, Mapping):
-        return ""
-    if pick.get("shape") == "status":
-        failing = facts.get("state") in FAILING_STATES
-    elif pick.get("shape") == "runs":
-        # Runs that end in a failure say the job is failing now; ones that
-        # end "ok" (a recovery) are fine against a healthy list.
-        results = facts.get("results")
-        failing = isinstance(results, list) and bool(results) and results[-1] == "fail"
-    else:
-        return ""
-    if not failing:
-        return ""
-    key = str(subject or "")
-    if not key.startswith(JOB_SUBJECT) or key not in health:
-        return ""  # not a job the report listed: nothing to check it against
-    return "" if health[key] else "unbacked_status"
 
 
 def _actions(value: Any) -> list[dict]:
@@ -429,7 +273,7 @@ def _actions(value: Any) -> list[dict]:
     return out
 
 
-def incident(value: Any) -> tuple[str, Optional[int]]:
+def incident(value: Any) -> tuple[str, int | None]:
     """What a pick does with a card: (NEW, None), (UPDATE, id) or (CLOSE, id)."""
     if isinstance(value, dict):
         closed = card_id(value.get("close"))
@@ -441,7 +285,9 @@ def incident(value: Any) -> tuple[str, Optional[int]]:
     return NEW, None
 
 
-def parse(entry: Any, *, drawn_types: Sequence[str] = (), line: str = "") -> tuple[Optional[dict], str]:
+def parse(
+    entry: Any, *, drawn_types: Sequence[str] = (), line: str = ""
+) -> tuple[dict | None, str]:
     """One pick from a model's entry: (the pick, "") with every part checked,
     shape "plain" and the reason when its facts don't hold up; (None, why)
     when it has no words. ``line``: the words the caller already has for it
@@ -459,13 +305,27 @@ def parse(entry: Any, *, drawn_types: Sequence[str] = (), line: str = "") -> tup
         why = "unknown_shape"
     kind, card = incident(entry.get("incident"))
     pick: dict[str, Any] = {
-        "line": words, "detail": "" if repeats(detail := _text(entry.get("detail"), DETAIL_LIMIT), words) else detail,
-        "shape": shape, "facts": facts,
+        "line": words,
+        "detail": ""
+        if repeats(detail := _text(entry.get("detail"), DETAIL_LIMIT), words)
+        else detail,
+        "shape": shape,
+        "facts": facts,
         # A calendar entry's buttons lose the calendar ones before the cap, so
         # a step after them still fits.
-        "actions": _actions(off_calendar(entry.get("actions")) if from_calendar(entry.get("subject"), entry.get("event"))
-                            else entry.get("actions")), "incident": {"card": NEW} if kind == NEW else
-        ({"card": card_id_text(card)} if kind == UPDATE else {"close": card_id_text(card)})}
+        "actions": _actions(
+            off_calendar(entry.get("actions"))
+            if from_calendar(entry.get("subject"), entry.get("event"))
+            else entry.get("actions")
+        ),
+        "incident": {"card": NEW}
+        if kind == NEW
+        else (
+            {"card": card_id_text(cast(int, card))}
+            if kind == UPDATE
+            else {"close": card_id_text(cast(int, card))}
+        ),
+    }
     subject = entry.get("subject")
     if isinstance(subject, str) and subject.strip():
         pick["subject"] = subject.strip()[:40]
@@ -487,7 +347,11 @@ def merged_facts(shape: str, old: Mapping[str, Any], new: Mapping[str, Any]) -> 
     given for: a newer value that says nothing of what it was before
     doesn't keep the older card's, and it keeps the card's unit when it
     names none."""
-    if shape == "runs" and isinstance(old.get("results"), list) and isinstance(new.get("results"), list):
+    if (
+        shape == "runs"
+        and isinstance(old.get("results"), list)
+        and isinstance(new.get("results"), list)
+    ):
         mine, theirs = list(old["results"]), list(new["results"])
         # The model sees the whole recent history each time: what it gives
         # that the card's history already ends with isn't new.
@@ -506,11 +370,13 @@ def merged_facts(shape: str, old: Mapping[str, Any], new: Mapping[str, Any]) -> 
     return {**old, **new}
 
 
-def dumps(pick: Optional[Mapping[str, Any]]) -> str:
-    return json.dumps(pick, ensure_ascii=False, separators=(",", ":"), sort_keys=True) if pick else ""
+def dumps(pick: Mapping[str, Any] | None) -> str:
+    return (
+        json.dumps(pick, ensure_ascii=False, separators=(",", ":"), sort_keys=True) if pick else ""
+    )
 
 
-def loads(text: Any) -> Optional[dict]:
+def loads(text: Any) -> dict | None:
     if not isinstance(text, str) or not text:
         return None
     try:
@@ -528,134 +394,17 @@ def look(card: Mapping[str, Any]) -> dict:
     if pick is None:
         return {"shape": PLAIN, "facts": {}, "actions": []}
     actions = pick.get("actions") if isinstance(pick.get("actions"), list) else []
-    return {"shape": pick.get("shape") if pick.get("shape") in SHAPES + (BRIEF,) else PLAIN,
-            "facts": pick.get("facts") if isinstance(pick.get("facts"), dict) else {},
-            # A card kept from before calendar entries lost the button loses it too.
-            "actions": off_calendar(actions) if from_calendar(card.get("subject"), pick.get("subject")) else actions,
-            "line": str(pick.get("line") or ""), "detail": str(pick.get("detail") or "")}
+    return {
+        "shape": pick.get("shape") if pick.get("shape") in (*SHAPES, BRIEF) else PLAIN,
+        "facts": pick.get("facts") if isinstance(pick.get("facts"), dict) else {},
+        # A card kept from before calendar entries lost the button loses it too.
+        "actions": off_calendar(actions)
+        if from_calendar(card.get("subject"), pick.get("subject"))
+        else actions,
+        "line": str(pick.get("line") or ""),
+        "detail": str(pick.get("detail") or ""),
+    }
 
-
-# A "new" incident about a subject with a card open from this recently is
-# that card's, not another (it's updated instead).
-HOLD_S = 86400.0
-HOLD = "hold"
-DROP = "drop"
-# Why a "new" pick updates the open card about its subject (resolve).
-OPEN_SUBJECT = "open_subject"
-CARD_KINDS = ("followup", "noticed")
-# A remembered item's subject (pulse_candidates.subject_of).
-ITEM_SUBJECT = "item:"
-# A pick decide let past the hold because it is due today (pulse_candidates).
-DUE_AGAIN = "due_again"
-# A yearly date's or a deadline's subject (pulse_dates keys): it comes up at
-# each of its lead times on purpose, each once by its ref, so a card open
-# from the last lead time doesn't hold the next one back.
-DATE_SUBJECTS = ("person:", "fact:", "deadline:")
-
-
-def same_subject(card_subject: str, subject: str) -> bool:
-    """Whether a pick about ``subject`` may change a card about
-    ``card_subject`` it names by id: either has none, they're the same, or
-    one is a look ahead's date (person:, fact:, deadline:) and the other a
-    remembered item (item:), which a report keys the same day by: the id
-    named wins there. Otherwise two subjects are two things."""
-    if not card_subject or not subject or card_subject == subject:
-        return True
-    pair = {card_subject.startswith(DATE_SUBJECTS), subject.startswith(DATE_SUBJECTS)}
-    return pair == {True, False} and ITEM_SUBJECT in (card_subject[:len(ITEM_SUBJECT)], subject[:len(ITEM_SUBJECT)])
-
-
-def resolve(pulse_store: Any, pick: Mapping[str, Any], subject: str, now: float,
-            closing: Collection[int] = ()) -> tuple[str, Optional[int], str]:
-    """What a pick does, checked against the store: (NEW, None, why),
-    (UPDATE, card, ""), (CLOSE, card, "") or (DROP, card or None, why). An
-    update to a card that's gone, closed or about something else is read as
-    a new incident (below: held, folded into its subject's open card, or a
-    new card); a close of one is nothing; a new incident about a ``subject`` that
-    has a card open from the last HOLD_S is held for that card (DROP, HOLD):
-    only an update by the card's id changes it. One about a subject whose
-    open card is older updates that card (UPDATE, card, OPEN_SUBJECT), so a
-    subject has one open card whatever its kind. ``closing``: cards a pick
-    in the same batch closes (``closed_in``), which hold nothing back (a job
-    that recovered and failed again since the last report) and take no
-    update."""
-    kind, target = incident(pick.get("incident"))
-    if target is not None:
-        card = pulse_store.card(target)
-        live = card is not None and card["kind"] in CARD_KINDS and pulse_store.card_open(target)
-        mine = live and same_subject(str(card.get("subject") or ""), subject)
-        if kind == CLOSE:
-            return (CLOSE, target, "") if mine else (DROP, None, "close_subject" if live else "close_unknown")
-        if mine and target not in closing:
-            return UPDATE, target, ""
-        kind = NEW
-        why = ("update_unknown" if card is None or card["kind"] not in CARD_KINDS
-               else "update_closed" if target in closing or not pulse_store.card_open(target)
-               else "update_subject")
-    else:
-        why = ""
-    # One due today (pulse_candidates.due_again, marked by decide with the
-    # last word of the card it was held for) comes once more past the cards
-    # from before then, so a deadline can't slip by behind them; one carded
-    # since (its repeat already said) still holds it.
-    said_by = pick.get(DUE_AGAIN)
-    said_by = float(said_by) if isinstance(said_by, (int, float)) and not isinstance(said_by, bool) else None
-    if subject and not subject.startswith(DATE_SUBJECTS):
-        last = lambda card: max(float(card["created_at"]), float(card.get("updated_at") or 0))
-        open_cards = [card for card in pulse_store.open_cards_with([subject], 0.0) if int(card["id"]) not in closing]
-        open_now = [card for card in open_cards
-                    if last(card) >= now - HOLD_S and (said_by is None or last(card) > said_by)]
-        if open_now:
-            # Its card says it still: no second card (Pulse's open-card rule).
-            return DROP, int(open_now[0]["id"]), HOLD
-        if open_cards:
-            # An open card about it from before then, whatever kind the pick
-            # gives it now (Eric, 2026-11-22: one phone reminder as a
-            # Reminder card on Thursday and a Commitment card on Saturday):
-            # that card is updated, its words brought up to date, never a
-            # second card beside it. Not a deliberate update: the open-card
-            # rules still keep out one with nothing new (decide).
-            return UPDATE, int(open_cards[0]["id"]), OPEN_SUBJECT
-    return NEW, None, why
-
-
-def closed_in(pulse_store: Any, entries: Iterable[tuple[Optional[Mapping[str, Any]], str]],
-              now: float) -> list[int]:
-    """The open cards a batch's picks close (each entry a pick, or None, and
-    its subject), found before any pick is resolved, so a new incident about
-    the same subject isn't held by a card the batch closes, wherever in it
-    the close comes."""
-    out: list[int] = []
-    for pick, subject in entries:
-        if pick is None or incident(pick.get("incident"))[0] != CLOSE:
-            continue
-        action, target, _ = resolve(pulse_store, pick, subject, now)
-        if action == CLOSE and target is not None and target not in out:
-            out.append(target)
-    return out
-
-
-def updated_card(card: Mapping[str, Any], pick: Mapping[str, Any], subject: str = "") -> dict[str, Any]:
-    """The columns an update rewrites on ``card``: its words and its look,
-    the facts built up on the card's when the shape stays, and ``subject``
-    when the card had none (one from before picks), so a later pick about it
-    is held for it."""
-    old = loads(card.get("look")) or {}
-    merged = dict(pick)
-    if old.get("shape") == pick.get("shape") and isinstance(old.get("facts"), dict):
-        merged["facts"] = merged_facts(str(pick.get("shape")), old["facts"], pick.get("facts") or {})
-    if not merged.get("actions") and isinstance(old.get("actions"), list):
-        merged["actions"] = old["actions"]
-    if from_calendar(subject or card.get("subject"), pick.get("subject")):
-        merged["actions"] = off_calendar(merged.get("actions"))
-    merged["incident"] = {"card": card_id_text(int(card["id"]))}
-    columns = {"news": news(merged), "look": dumps(merged)}
-    if subject and not card.get("subject"):
-        columns["subject"] = subject
-    return columns
-
-
-# Counting (a day's picks, kept in Pulse's store for `pulse picks`) ----------
 
 PICK_COUNTS = "pick_counts"
 COUNTS_KEPT_DAYS = 14
@@ -667,9 +416,9 @@ def count(pulse_store: Any, now: float, keys: Sequence[str]) -> None:
     if not keys:
         return
     try:
-        day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d")
         pulse_store.bump_counts(PICK_COUNTS, day, list(keys), keep_days=COUNTS_KEPT_DAYS)
-    except Exception:  # noqa: BLE001 - counting never stops a card
+    except Exception:
         pass
 
 
@@ -689,13 +438,18 @@ def drawn_types(home: Any) -> tuple[str, ...]:
     and the gated shapes once every one says MORE_SHAPES_FEATURE."""
     try:
         from ...present_store import PresentStore  # ty: ignore[import-not-found]
+
         present = PresentStore(home)
         if not present.has_feature_everywhere(LOOKS_FEATURE):
             return ()
-        hidden = {kind for feature, kinds in card_schema.FEATURE_TYPES.items()
-                  if not present.has_feature_everywhere(feature) for kind in kinds}
+        hidden = {
+            kind
+            for feature, kinds in card_schema.FEATURE_TYPES.items()
+            if not present.has_feature_everywhere(feature)
+            for kind in kinds
+        }
         shapes = GATED_SHAPES if present.has_feature_everywhere(MORE_SHAPES_FEATURE) else ()
-    except Exception:  # noqa: BLE001 - nothing drawn when it can't tell
+    except Exception:
         return ()
     return tuple(kind for kind in DRAWN_TYPES if kind not in hidden) + shapes
 
@@ -705,24 +459,33 @@ def rules(drawn: Sequence[str]) -> str:
     types to draw it with."""
     text = PICK_RULES.replace("{{", "{").replace("}}", "}")
     if NUMBER in drawn:
-        text += ("\n- \"number\" {\"label\": \"Disk on nas-01\", \"value\": 91, \"unit\": \"%\", \"was\": 78, \"limit\": 90, "
-                 "\"better\": \"down\"}: a measured value the context states, when the news is the number itself (a price, "
-                 "a balance, how full something is); \"was\": the earlier value it gives, \"limit\": a threshold it names, "
-                 "\"better\": \"up\" or \"down\" when which way is good is plain; leave out what it doesn't give. Use it "
-                 "rather than \"status\" when there's a number to show.")
+        text += (
+            '\n- "number" {"label": "Disk on nas-01", "value": 91, "unit": "%", "was": 78, "limit": 90, '
+            '"better": "down"}: a measured value the context states, when the news is the number itself (a price, '
+            'a balance, how full something is); "was": the earlier value it gives, "limit": a threshold it names, '
+            '"better": "up" or "down" when which way is good is plain; leave out what it doesn\'t give. Use it '
+            'rather than "status" when there\'s a number to show.'
+        )
     if WAITING in drawn:
-        text += ("\n- \"waiting\" {\"person\": \"Dana\", \"what\": \"the signed lease\", \"since\": \"YYYY-MM-DD\"}: someone "
-                 "owes the user a reply or a thing (who, what, and the day they were asked or said they'd send it, "
-                 "left out when the context doesn't give it). It's the other side of \"promise\", which is what the user "
-                 "or Hermes said they'd do.")
+        text += (
+            '\n- "waiting" {"person": "Dana", "what": "the signed lease", "since": "YYYY-MM-DD"}: someone '
+            "owes the user a reply or a thing (who, what, and the day they were asked or said they'd send it, "
+            "left out when the context doesn't give it). It's the other side of \"promise\", which is what the user "
+            "or Hermes said they'd do."
+        )
     if FOUND in drawn:
-        text += ("\n- \"found\" {\"asked\": \"tickets for the Phoebe Bridgers show\", \"answer\": \"On sale Friday at 10am\", "
-                 "\"where\": \"Ticketmaster\"}: the answer to something the user asked Hermes to watch for or find out (what "
-                 "they asked for, what was found, and where it was found, each as the context gives it). Use it for a "
-                 "watch's or a question's answer that no other shape shows.")
+        text += (
+            '\n- "found" {"asked": "tickets for the Phoebe Bridgers show", "answer": "On sale Friday at 10am", '
+            '"where": "Ticketmaster"}: the answer to something the user asked Hermes to watch for or find out (what '
+            "they asked for, what was found, and where it was found, each as the context gives it). Use it for a "
+            "watch's or a question's answer that no other shape shows."
+        )
     cards = [kind for kind in drawn if kind not in GATED_SHAPES]
     if cards:
-        text += ("\n- \"drawn\" {\"body\": a card} when none of those shapes fits and a chart, weather, steps, stats, "
-                 "a table or another card shows it better than words: the body is one conduit_show card of type "
-                 + ", ".join(cards) + ", with no buttons.")
+        text += (
+            '\n- "drawn" {"body": a card} when none of those shapes fits and a chart, weather, steps, stats, '
+            "a table or another card shows it better than words: the body is one conduit_show card of type "
+            + ", ".join(cards)
+            + ", with no buttons."
+        )
     return text
