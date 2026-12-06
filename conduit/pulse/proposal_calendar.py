@@ -7,7 +7,7 @@ from datetime import time as clock
 from pathlib import Path
 from typing import Any
 
-from ...phone_store import PhoneStore
+from ...phone_store import PhoneStore  # ty: ignore[import-not-found]
 from . import pulse_proposals as _runtime
 from . import pulse_report as report
 
