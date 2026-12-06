@@ -393,7 +393,7 @@ def today_related(
     today, soonest first, what Pulse remembers that relates to it
     (``Memories.related``), each item once and none of ``leave_out``, at
     most MAX_RELATED in all; "" when nothing does."""
-    events = today_events(home, zone, now)
+    events = _runtime.today_events(home, zone, now)
     if not events:
         return ""
     found, lines, taken = memories(pulse_store, now), [], set(leave_out)
