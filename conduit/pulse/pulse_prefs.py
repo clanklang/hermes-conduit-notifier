@@ -45,8 +45,9 @@ signal before it. Undoing the reset counts them again.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Iterable, Optional, Sequence
+from typing import cast
 
 # Signal kinds (pulse_store's signals.what).
 THUMB, ACT, DONE = "thumb", "act", "done"
@@ -118,7 +119,7 @@ SOON_S, TODAY_S, DAYS_S = 6 * 3600.0, 86400.0, 3 * 86400.0
 URGENCY = {OVERDUE: 1.0, SOON: 1.0, TODAY: 0.5, DAYS: 0.0, LATER: -0.5, UNDATED: -0.5}
 
 
-def band(due_at: Optional[float], now: float, pace: float = 1.0) -> str:
+def band(due_at: float | None, now: float, pace: float = 1.0) -> str:
     """How soon something is due, as a band. ``pace`` below 1 (a "too late"
     lesson) treats it as due sooner than it is."""
     if due_at is None:
@@ -140,8 +141,12 @@ TIMELY = (OVERDUE, SOON, TODAY)
 
 def attributes(kind: str, place_: str, band_: str) -> dict[str, str]:
     """A candidate's or a vote's attributes: FEATURES, and its band."""
-    return {"kind": kind, "place": place_, "band": band_,
-            "timely": ("yes" if band_ in TIMELY else "no") if band_ else ""}
+    return {
+        "kind": kind,
+        "place": place_,
+        "band": band_,
+        "timely": ("yes" if band_ in TIMELY else "no") if band_ else "",
+    }
 
 
 def place(profile: str, chat_id: str, area: str = "", source: str = "") -> str:
@@ -170,6 +175,7 @@ def _sigmoid(x: float) -> float:
 class Vote:
     """One card's relevance evidence: ``useful`` of ``weight`` votes, when,
     about a card with these ``keys`` (each attribute's (name, value))."""
+
     at: float
     useful: float
     weight: float
@@ -178,8 +184,12 @@ class Vote:
 
 def _vote(row: dict) -> Vote:
     attrs = attributes(row["kind"], row["place"], row["band"])
-    return Vote(row["at"], row["useful"] * row["weight"], row["weight"],
-                tuple((name, attrs[name]) for name in FEATURES if attrs[name]))
+    return Vote(
+        row["at"],
+        row["useful"] * row["weight"],
+        row["weight"],
+        tuple((name, attrs[name]) for name in FEATURES if attrs[name]),
+    )
 
 
 def votes(signals: Iterable[dict]) -> list[Vote]:
@@ -193,7 +203,11 @@ def votes(signals: Iterable[dict]) -> list[Vote]:
     for rows in cards.values():
         if THUMB in rows:
             out.append(_vote(rows[THUMB]))
-        acted = max((rows[what] for what in (ACT, DONE) if what in rows), key=lambda row: row["weight"], default=None)
+        acted = max(
+            (rows[what] for what in (ACT, DONE) if what in rows),
+            key=lambda row: row["weight"],
+            default=None,
+        )
         if acted is not None:
             out.append(_vote(acted))
     return out
@@ -203,23 +217,33 @@ def votes(signals: Iterable[dict]) -> list[Vote]:
 class Fit:
     """A fitted relevance model: the overall lean and each attribute value's
     coefficient, in log-odds."""
+
     bias: float
     weights: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def eta(self, attrs: dict[str, str]) -> float:
-        return self.bias + sum(self.weights.get((name, attrs[name]), 0.0) for name in FEATURES if attrs.get(name))
+        return self.bias + sum(
+            self.weights.get((name, attrs[name]), 0.0) for name in FEATURES if attrs.get(name)
+        )
 
 
-def fit(data: Sequence[tuple[Vote, float]], center: Fit, strength: dict[str, float],
-        groups: Sequence[str] = ("all",) + FEATURES) -> Fit:
+def fit(
+    data: Sequence[tuple[Vote, float]],
+    center: Fit,
+    strength: dict[str, float],
+    groups: Sequence[str] = ("all", *FEATURES),
+) -> Fit:
     """Fits the additive model to ``data`` (each vote with its weight), the
     coefficients of ``groups`` ("all" for the overall lean, or attributes)
     each pulled toward ``center``'s by a prior worth ``strength`` votes for
     its group, the rest kept at ``center``'s: a few passes of a Newton step
     per group."""
     current = Fit(center.bias, dict(center.weights))
-    rows = [(vote.useful / vote.weight if vote.weight else 0.0, weight, vote.keys) for vote, weight in data
-            if weight > 1e-9]
+    rows = [
+        (vote.useful / vote.weight if vote.weight else 0.0, weight, vote.keys)
+        for vote, weight in data
+        if weight > 1e-9
+    ]
     present = {key[0] for _, _, keys in rows for key in keys}
     for _ in range(SWEEPS if rows else 0):
         for group in groups:
@@ -229,7 +253,11 @@ def fit(data: Sequence[tuple[Vote, float]], center: Fit, strength: dict[str, flo
             grad: dict[object, float] = {}
             hess: dict[object, float] = {}
             for share, weight, keys in rows:
-                target = "bias" if group == "all" else next((key for key in keys if key[0] == group), None)
+                target = (
+                    "bias"
+                    if group == "all"
+                    else next((key for key in keys if key[0] == group), None)
+                )
                 if target is None:
                     continue
                 p = _sigmoid(current.bias + sum(current.weights.get(key, 0.0) for key in keys))
@@ -245,7 +273,7 @@ def fit(data: Sequence[tuple[Vote, float]], center: Fit, strength: dict[str, flo
                 if target == "bias":
                     current.bias = value
                 else:
-                    current.weights[target] = value
+                    current.weights[cast(tuple[str, str], target)] = value
     return current
 
 
@@ -255,6 +283,7 @@ class Learned:
     the raw counts behind each attribute value (for "why": the last
     2 * LONG_S's votes, or a place's last PLACE_LAST when it follows them),
     and the loudness each kind earned from pushes acted on quickly."""
+
     long: Fit
     short: Fit
     counts: dict[tuple[str, str], tuple[float, float]]
@@ -268,7 +297,7 @@ class Learned:
         evidence."""
         return self.short.eta(attrs) - logit(PRIOR)
 
-    def factor(self, attrs: dict[str, str]) -> Optional[dict]:
+    def factor(self, attrs: dict[str, str]) -> dict | None:
         """The biggest part of ``score`` in its direction, with the votes
         behind it: {"scope", "value", "effect", "useful", "votes"}; None
         when learning adds next to nothing."""
@@ -276,14 +305,22 @@ class Learned:
         if abs(total) < 0.25:
             return None
         parts = [("all", "", self.short.bias - logit(PRIOR))]
-        parts += [(name, attrs[name], self.short.weights.get((name, attrs[name]), 0.0)) for name in FEATURES
-                  if attrs.get(name)]
+        parts += [
+            (name, attrs[name], self.short.weights.get((name, attrs[name]), 0.0))
+            for name in FEATURES
+            if attrs.get(name)
+        ]
         scope, value, effect = max(parts, key=lambda part: part[2] if total > 0 else -part[2])
         if (effect > 0) != (total > 0) or abs(effect) < 0.1:
             return None
         useful, weight = self.counts.get((scope, value), (0.0, 0.0))
-        return {"scope": scope, "value": value, "effect": round(effect, 2), "useful": round(useful, 1),
-                "votes": round(weight, 1)}
+        return {
+            "scope": scope,
+            "value": value,
+            "effect": round(effect, 2),
+            "useful": round(useful, 1),
+            "votes": round(weight, 1),
+        }
 
     def loudness(self, kind: str) -> float:
         return self.loud.get(kind, 0.0)
@@ -298,14 +335,31 @@ class Learned:
         parts = [("all", "", self.short.bias - logit(PRIOR))]
         parts += [(name, value, effect) for (name, value), effect in self.short.weights.items()]
         out = []
-        for scope, value, effect in sorted(parts, key=lambda part: (-abs(part[2]), part[0], part[1])):
+        for scope, value, effect in sorted(
+            parts, key=lambda part: (-abs(part[2]), part[0], part[1])
+        ):
             if abs(effect) < SHOWN_EFFECT:
                 continue
             useful, weight = self.counts.get((scope, value), (0.0, 0.0))
-            out.append({"scope": scope, "value": value, "effect": round(effect, 2), "useful": round(useful, 1),
-                        "votes": round(weight, 1)})
-        out += [{"scope": LOUD, "value": kind, "effect": round(value, 2), "pushes": self.pushes.get(kind, 0)}
-                for kind, value in sorted(self.loud.items(), key=lambda pair: (-pair[1], pair[0])) if value > 0]
+            out.append(
+                {
+                    "scope": scope,
+                    "value": value,
+                    "effect": round(effect, 2),
+                    "useful": round(useful, 1),
+                    "votes": round(weight, 1),
+                }
+            )
+        out += [
+            {
+                "scope": LOUD,
+                "value": kind,
+                "effect": round(value, 2),
+                "pushes": self.pushes.get(kind, 0),
+            }
+            for kind, value in sorted(self.loud.items(), key=lambda pair: (-pair[1], pair[0]))
+            if value > 0
+        ]
         return out
 
 
@@ -324,13 +378,17 @@ def forget(signals: Iterable[dict], resets: Sequence[tuple[str, str, float]]) ->
     out = []
     for row in signals:
         attrs = attributes(row["kind"], row["place"], row["band"])
-        if not any(row["at"] <= at and (scope == EVERYTHING or attrs.get(scope) == value)
-                   for scope, value, at in resets):
+        if not any(
+            row["at"] <= at and (scope == EVERYTHING or attrs.get(scope) == value)
+            for scope, value, at in resets
+        ):
             out.append(row)
     return out
 
 
-def learn(signals: Sequence[dict], now: float, resets: Sequence[tuple[str, str, float]] = ()) -> Learned:
+def learn(
+    signals: Sequence[dict], now: float, resets: Sequence[tuple[str, str, float]] = ()
+) -> Learned:
     """The model ``signals`` add up to at ``now``, without what ``resets``
     forgot (``forget``, ``loudness``)."""
     signals = [row for row in signals if now - row["at"] < KEEP_S]
@@ -340,7 +398,11 @@ def learn(signals: Sequence[dict], now: float, resets: Sequence[tuple[str, str, 
         return Learned(EMPTY.long, EMPTY.short, {}, loud, 0, pushes) if loud else EMPTY
     prior = Fit(logit(PRIOR))
     faded = [0.5 ** (max(0.0, now - vote.at) / LONG_S) for vote in found]
-    long = fit([(vote, vote.weight * fade) for vote, fade in zip(found, faded)], prior, STRENGTH)
+    long = fit(
+        [(vote, vote.weight * fade) for vote, fade in zip(found, faded, strict=False)],
+        prior,
+        STRENGTH,
+    )
     # A place with more than PLACE_LAST votes from its last PLACE_LAST,
     # fading over PLACE_S, the rest of the model kept as the long memory has
     # it: a change of heart about a chat shows after a few votes, without
@@ -352,7 +414,9 @@ def learn(signals: Sequence[dict], now: float, resets: Sequence[tuple[str, str, 
     for vote in found:
         about = dict(vote.keys).get("place", "")
         total[about] = total.get(about, 0) + 1
-    for vote, fade in sorted(zip(found, faded), key=lambda pair: pair[0].at, reverse=True):
+    for vote, fade in sorted(
+        zip(found, faded, strict=False), key=lambda pair: pair[0].at, reverse=True
+    ):
         about = dict(vote.keys).get("place", "")
         if about and seen.get(about, 0) < PLACE_LAST and total[about] > PLACE_LAST:
             recent.append((vote, vote.weight * fade * 0.5 ** (max(0.0, now - vote.at) / PLACE_S)))
@@ -364,15 +428,16 @@ def learn(signals: Sequence[dict], now: float, resets: Sequence[tuple[str, str, 
     for vote in found:
         if now - vote.at > 2 * LONG_S:
             continue
-        for key in (("all", ""),) + vote.keys:
+        for key in (("all", ""), *vote.keys):
             useful, weight = counts.get(key, (0.0, 0.0))
             counts[key] = (useful + vote.useful, weight + vote.weight)
     counts.update(last)
     return Learned(long, short, counts, loud, len(found), pushes)
 
 
-def loudness(signals: Iterable[dict], now: float,
-             resets: Sequence[tuple[str, str, float]] = ()) -> tuple[dict[str, float], dict[str, int]]:
+def loudness(
+    signals: Iterable[dict], now: float, resets: Sequence[tuple[str, str, float]] = ()
+) -> tuple[dict[str, float], dict[str, int]]:
     """What each kind earned from pushes acted on quickly: QUICK_STEP per
     pushed card acted on (Do it or Done) within QUICK_S of its push,
     fading like the long memory, at most QUICK_MAX; and how many pushes
@@ -381,21 +446,31 @@ def loudness(signals: Iterable[dict], now: float,
     forgotten = [(scope, value, at) for scope, value, at in resets if scope in (LOUD, EVERYTHING)]
     first: dict[int, tuple[float, float, str]] = {}
     for row in signals:
-        if row["what"] in (ACT, DONE) and row.get("pushed") is not None and 0 <= row["at"] - row["pushed"] <= QUICK_S:
+        if (
+            row["what"] in (ACT, DONE)
+            and row.get("pushed") is not None
+            and 0 <= row["at"] - row["pushed"] <= QUICK_S
+        ):
             seen = first.get(row["card_id"])
             if seen is None or row["at"] < seen[0]:
                 first[row["card_id"]] = (row["at"], row["pushed"], row["kind"])
     loud: dict[str, float] = {}
     pushes: dict[str, int] = {}
     for at, _, kind in first.values():
-        if any(at <= when and (scope == EVERYTHING or kind == value) for scope, value, when in forgotten):
+        if any(
+            at <= when and (scope == EVERYTHING or kind == value)
+            for scope, value, when in forgotten
+        ):
             continue
         loud[kind] = loud.get(kind, 0.0) + QUICK_STEP * 0.5 ** (max(0.0, now - at) / LONG_S)
         pushes[kind] = pushes.get(kind, 0) + 1
     return {kind: min(QUICK_MAX, value) for kind, value in loud.items()}, pushes
 
 
-TIMELY_WORDS = {"yes": "things due within the day or overdue", "no": "things not due within the day"}
+TIMELY_WORDS = {
+    "yes": "things due within the day or overdue",
+    "no": "things not due within the day",
+}
 
 
 def _number(value: float) -> str:
@@ -407,28 +482,50 @@ def factor_words(factor: dict) -> str:
     6 times: promise items". The times are the votes behind it lately
     (``Learned.counts``), each counted once, not faded as the fit fades them."""
     scope, value = factor.get("scope"), factor.get("value") or ""
-    what = {"all": "what Pulse brings up", "kind": f"{value} items",
-            "timely": TIMELY_WORDS.get(value, value)}.get(scope)
+    what = {
+        "all": "what Pulse brings up",
+        "kind": f"{value} items",
+        "timely": TIMELY_WORDS.get(value, value),
+    }.get(scope)
     if scope == "place":
-        what = ("things from that chat" if value.startswith("chat:")
-                else f"things about {value[5:]}" if value.startswith("area:")
-                else f"things from {value[7:]}" if value.startswith("source:") else value)
+        what = (
+            "things from that chat"
+            if value.startswith("chat:")
+            else f"things about {value[5:]}"
+            if value.startswith("area:")
+            else f"things from {value[7:]}"
+            if value.startswith("source:")
+            else value
+        )
     if not what:
         return ""
     votes = float(factor.get("votes") or 0)
     useful = float(factor.get("useful") or 0)
     lean = "more" if (factor.get("effect") or 0) > 0 else "less"
-    return f"{lean} of {what}: useful {_number(useful)} of {_number(votes)} times" if votes else f"{lean} of {what}"
+    return (
+        f"{lean} of {what}: useful {_number(useful)} of {_number(votes)} times"
+        if votes
+        else f"{lean} of {what}"
+    )
 
 
-def score(learned: "Learned", attrs: dict[str, str], *, value: Optional[int] = None, picked: bool = True) -> float:
+def score(
+    learned: Learned, attrs: dict[str, str], *, value: int | None = None, picked: bool = True
+) -> float:
     """A candidate's score (see SURFACE_AT): learning, the model's value
     guess (3 when it gave none) and its pick."""
     return learned.score(attrs) + VALUE_STEP * ((value or 3) - 3) + (PICK if picked else 0.0)
 
 
-def level(score_: float, band_: str, *, loud: float = 0.0, nudge: str = "balanced", floor: bool = False,
-          lowest: str = "off") -> str:
+def level(
+    score_: float,
+    band_: str,
+    *,
+    loud: float = 0.0,
+    nudge: str = "balanced",
+    floor: bool = False,
+    lowest: str = "off",
+) -> str:
     """How loudly something with this score comes up: ``lowest`` when it
     scores under SURFACE_AT, however soon it's due (urgency makes what comes
     up louder, it never brings up what the user said they don't want);

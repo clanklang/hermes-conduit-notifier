@@ -160,7 +160,7 @@ def view(home: Path | None = None) -> dict[str, Any] | None:
     the one another profile shares with it), or None when nothing is
     shared or it can't be read."""
     try:
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home  # ty: ignore[import-not-found]
 
         from ... import location_profiles  # ty: ignore[import-not-found]
         from ...location_store import LocationStore  # ty: ignore[import-not-found]
@@ -212,15 +212,6 @@ def reads(pulse_store: Any, now: float, home: Path | None = None) -> bool:
     """Whether Pulse's look-ups may read where the user is: Where you are on
     and the phone sharing in the background."""
     return on(pulse_store) and background(view(home), now)
-
-
-# Words to saved places -------------------------------------------------------------
-
-
-# What Pulse remembers about what's happening -----------------------------------------
-
-
-# Moments ---------------------------------------------------------------------------
 
 
 def arrived(pulse_store: Any, moments: Any, now: float) -> bool:
@@ -362,6 +353,3 @@ def not_now(
     if found is not None and found[0] != hours.DRIVING:
         return found[0]
     return ""
-
-
-# Picks held for a moment ------------------------------------------------------------

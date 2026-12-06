@@ -36,8 +36,17 @@ UNTIL, DAY = "until", "day"
 def days(pulse_store: Any) -> list[int]:
     """The quiet weekdays, Monday 0 to Sunday 6, sorted."""
     value = pulse_store.get("quiet_days")
-    return sorted({day for day in value if isinstance(day, int) and not isinstance(day, bool) and 0 <= day < 7}) \
-        if isinstance(value, list) else []
+    return (
+        sorted(
+            {
+                day
+                for day in value
+                if isinstance(day, int) and not isinstance(day, bool) and 0 <= day < 7
+            }
+        )
+        if isinstance(value, list)
+        else []
+    )
 
 
 def seconds(value: Any) -> Optional[float]:
@@ -86,7 +95,9 @@ def ends_at(pulse_store: Any, zone: tzinfo, now: float) -> Optional[float]:
 def next_midnight(zone: tzinfo, now: float) -> float:
     """The start of the next day, local: when "quiet for today" ends."""
     local = datetime.fromtimestamp(now, zone)
-    return (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
+    return (
+        local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    ).timestamp()
 
 
 def day_start(zone: tzinfo, text: Any) -> Optional[float]:
