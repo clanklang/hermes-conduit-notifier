@@ -132,6 +132,18 @@ assert standalone.SCHEMA_PATH == schema.SCHEMA_PATH
 assert standalone.normalize_cards([card]) == [card]
 assert standalone.fallback_markdown([card]) == schema.fallback_markdown([card])
 
+present = import_module(f"{package}.present_store")
+assert present is import_module(f"{package}.conduit.presentation.store")
+spec = util.spec_from_file_location("installed_present_store_probe", target / "present_store.py")
+standalone = util.module_from_spec(spec)
+spec.loader.exec_module(standalone)
+store = standalone.PresentStore(app_root / "presentation-probe")
+phone = {"installation_id": "test-phone", "features": ["show-cards", "board-cards"]}
+assert store.exchange(phone) == {"prompts": []}
+shown = present.PresentStore(store.path.parent).show("Installed", "A note", cards=[card])
+assert shown["cards"] == [card]
+assert store.exchange(phone)["cards"] == [shown]
+
 assert manager.unload(target.name)
 assert "conduit-push" not in manager._cli_commands
 assert "conduit_show" not in registry.get_all_tool_names()
