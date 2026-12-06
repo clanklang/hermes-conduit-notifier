@@ -99,6 +99,7 @@ assert target not in enabled_member_dirs(), "admitted as a Python workspace memb
 
 RUNTIME_PROBE = """
 import sys
+from importlib import import_module, util
 from pathlib import Path
 
 from hermes_cli.desktop_plugin_halves import materialize_desktop_half
@@ -114,6 +115,22 @@ assert Path(plugin.module.__file__).resolve().is_relative_to(target)
 assert "conduit-push" in manager._cli_commands
 assert "conduit_show" in registry.get_all_tool_names()
 assert plugin.module._pre_tool_call in manager._hooks["pre_tool_call"]
+
+package = plugin.module.__name__
+schema = import_module(f"{package}.card_schema")
+templates = import_module(f"{package}.card_templates")
+assert schema is import_module(f"{package}.conduit.cards.schema")
+assert templates is import_module(f"{package}.conduit.cards.templates")
+assert schema.SCHEMA_PATH == target / "cards" / "card-schema.json"
+card = {"type": "callout", "callout": {"text": "Installed card"}}
+assert schema.normalize_cards([card]) == [card]
+assert schema.fallback_markdown([card]) == "> **Note:** Installed card"
+spec = util.spec_from_file_location("installed_card_schema_probe", target / "card_schema.py")
+standalone = util.module_from_spec(spec)
+spec.loader.exec_module(standalone)
+assert standalone.SCHEMA_PATH == schema.SCHEMA_PATH
+assert standalone.normalize_cards([card]) == [card]
+assert standalone.fallback_markdown([card]) == schema.fallback_markdown([card])
 
 assert manager.unload(target.name)
 assert "conduit-push" not in manager._cli_commands

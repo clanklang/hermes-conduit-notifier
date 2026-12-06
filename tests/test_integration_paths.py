@@ -68,6 +68,14 @@ def test_room_shim_uses_packaged_module() -> None:
     assert legacy is packaged
 
 
+@pytest.mark.parametrize("name", ["schema", "templates"])
+def test_card_shim_uses_packaged_module(name: str) -> None:
+    legacy = importlib.import_module(f"conduit_push.card_{name}")
+    packaged = importlib.import_module(f"conduit_push.conduit.cards.{name}")
+
+    assert legacy is packaged
+
+
 @pytest.mark.parametrize(
     "name",
     [
