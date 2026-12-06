@@ -138,7 +138,7 @@ spec = util.spec_from_file_location("installed_present_store_probe", target / "p
 standalone = util.module_from_spec(spec)
 spec.loader.exec_module(standalone)
 store = standalone.PresentStore(app_root / "presentation-probe")
-phone = {"installation_id": "test-phone", "features": ["show-cards"]}
+phone = {"installation_id": "test-phone", "features": ["show-cards", "info-cards"]}
 assert store.exchange(phone) == {"prompts": []}
 shown = present.PresentStore(store.path.parent).show("Installed", "A note", cards=[card])
 assert shown["cards"] == [card]
