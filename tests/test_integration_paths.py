@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
+import shutil
 import sys
 import threading
 import types
@@ -74,6 +76,34 @@ def test_card_shim_uses_packaged_module(name: str) -> None:
     packaged = importlib.import_module(f"conduit_push.conduit.cards.{name}")
 
     assert legacy is packaged
+
+
+def test_card_schema_path_reload_reads_updated_definition(tmp_path: Path) -> None:
+    shutil.copy2(ROOT / "card_schema.py", tmp_path)
+    shutil.copytree(ROOT / "conduit/cards", tmp_path / "conduit/cards")
+    shutil.copytree(ROOT / "conduit/integration", tmp_path / "conduit/integration")
+    schema_path = tmp_path / "cards/card-schema.json"
+    schema_path.parent.mkdir()
+    shutil.copy2(ROOT / "cards/card-schema.json", schema_path)
+
+    def load_schema() -> Any:
+        spec = importlib.util.spec_from_file_location(
+            "dashboard_card_schema", tmp_path / "card_schema.py"
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    cards = [{"type": "callout", "callout": {"text": text}} for text in ("First", "Second")]
+    initial = load_schema()
+    assert initial.normalize_cards(cards) == cards
+    definition = json.loads(schema_path.read_text())
+    definition["max_cards"] = 1
+    schema_path.write_text(json.dumps(definition))
+
+    assert load_schema().normalize_cards(cards) == cards[:1]
+    assert initial.normalize_cards(cards) == cards
 
 
 @pytest.mark.parametrize(

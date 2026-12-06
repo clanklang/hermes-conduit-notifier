@@ -4,18 +4,23 @@ import sys
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
+from uuid import uuid4
 
 if __package__:
     from .conduit.cards import schema as _schema
 else:
-    # The dashboard can load this file by path without registering the plugin.
-    # Anchor its private package to the install being loaded, not sys.path.
-    _root = Path(__file__).resolve().parent
-    _name = f"{__name__}_{hash(_root):x}_parts"
+    # Each dashboard path load must read a fresh schema from its install.
+    _name = f"_conduit_card_schema_{uuid4().hex}"
     _package = ModuleType(_name)
-    _package.__path__ = [str(_root)]
-    sys.modules.setdefault(_name, _package)
-    _schema = import_module(f"{_name}.conduit.cards.schema")
+    _package.__path__ = [str(Path(__file__).resolve().parent)]
+    sys.modules[_name] = _package
+    try:
+        _schema = import_module(f"{_name}.conduit.cards.schema")
+    finally:
+        # All card imports are eager; a reload doesn't need these registry entries.
+        for _module_name in tuple(sys.modules):
+            if _module_name == _name or _module_name.startswith(f"{_name}."):
+                sys.modules.pop(_module_name, None)
 
 if getattr(sys.modules.get(__name__), "__dict__", None) is globals():
     sys.modules[__name__] = _schema
