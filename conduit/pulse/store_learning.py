@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from . import pulse_prefs as prefs
 from .store_file import (
@@ -103,10 +103,13 @@ class LearningStore(StoreFile):
                     return None
             columns = ", ".join(row)
             lesson_id = int(
-                conn.execute(
-                    f"INSERT INTO lessons({columns}) VALUES({', '.join('?' * len(row))})",
-                    tuple(row.values()),
-                ).lastrowid
+                cast(
+                    int,
+                    conn.execute(
+                        f"INSERT INTO lessons({columns}) VALUES({', '.join('?' * len(row))})",
+                        tuple(row.values()),
+                    ).lastrowid,
+                )
             )
             conn.execute("COMMIT")
         return lesson_id
@@ -145,7 +148,8 @@ class LearningStore(StoreFile):
                 except ValueError:
                     days = {}
                 days = days if isinstance(days, dict) else {}
-                today = days.get(day) if isinstance(days.get(day), dict) else {}
+                today = days.get(day)
+                today = today if isinstance(today, dict) else {}
                 for name in names:
                     held = today.get(name)
                     today[name] = (

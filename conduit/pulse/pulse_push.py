@@ -32,8 +32,9 @@ the app's language. Its card shows everything in the app.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime, tzinfo
-from typing import Any, Optional, Sequence
+from typing import Any
 
 from . import pulse_candidates as candidates
 from . import pulse_dates as dates
@@ -58,7 +59,7 @@ PRIVATE_BODY = "Pulse has something for you."
 PRIVATE_WORDS = re.compile(
     r"\b(?:"
     # A gift or a surprise
-    r"gifts?|gifted|presents|(?:a|her|his|their|my|your|our|\w+['’]s) presents?|surprises?|surprised|"
+    r"gifts?|gifted|presents|(?:a|her|his|their|my|your|our|\w+['\u2019]s) presents?|surprises?|surprised|"
     # Someone's day
     r"birthdays?|b-?days?|anniversar(?:y|ies)|turns \d{1,3}|"
     # Health
@@ -88,7 +89,7 @@ def private_words(text: Any) -> bool:
     return isinstance(text, str) and bool(PRIVATE_WORDS.search(text) or PRIVATE_BILLS.search(text))
 
 
-def private_item(item: Optional[dict]) -> bool:
+def private_item(item: dict | None) -> bool:
     """A remembered item that's a birthday or an anniversary every year, or
     whose words are private."""
     if item is None:
@@ -98,7 +99,7 @@ def private_item(item: Optional[dict]) -> bool:
     )
 
 
-def private_row(pulse_store: Optional[Any], row: dict) -> bool:
+def private_row(pulse_store: Any | None, row: dict) -> bool:
     """A report's or the look ahead's pick (a candidate row): its words, the
     remembered item it is or rests on, the yearly date it's a lead time of
     (pulse_dates.ref: a picked person's birthday, a fact's birthday or
@@ -141,7 +142,7 @@ def level(
     moment: bool,
     cant_wait: bool,
     quiet: bool,
-    busy: Optional[tuple[str, Any]],
+    busy: tuple[str, Any] | None,
     zone: tzinfo,
     now: float,
 ) -> str:

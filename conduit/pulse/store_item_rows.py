@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, cast
 
 from .store_records import ITEM_COLUMNS, LATE_BY, NOTICED, PULSE
 
@@ -127,7 +127,7 @@ def _keep(
     return ids
 
 
-def _current(conn: sqlite3.Connection, item_id: int, *, reminded: bool = False) -> int | None:
+def _current(conn: sqlite3.Connection, item_id: int | str, *, reminded: bool = False) -> int | None:
     """The item still standing for ``item_id``: itself, or what replaced
     it; None once it's closed. With ``reminded``,
     a commitment whose reminder went out still stands: a chat can close it."""
@@ -139,7 +139,7 @@ def _current(conn: sqlite3.Connection, item_id: int, *, reminded: bool = False) 
         if row is None or row["status"] not in standing:
             return None
         if row["superseded_by"] is None:
-            return item_id
+            return cast(int, item_id)
         item_id = row["superseded_by"]
     return None
 

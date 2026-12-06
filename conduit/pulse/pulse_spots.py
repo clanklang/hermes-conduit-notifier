@@ -52,9 +52,10 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone, tzinfo
+from collections.abc import Sequence
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any
 
 from . import pulse_followup as followup
 from . import pulse_places as places
@@ -104,7 +105,7 @@ def on(pulse_store: Any) -> bool:
     return pulse_store.get(SETTING) is not False
 
 
-def reads(pulse_store: Any, now: float, home: Optional[Path] = None) -> bool:
+def reads(pulse_store: Any, now: float, home: Path | None = None) -> bool:
     """Whether the phone may watch shops for this Pulse: Pulse, Where you
     are and walking past on, and the phone sharing in the background."""
     return (
@@ -114,7 +115,7 @@ def reads(pulse_store: Any, now: float, home: Optional[Path] = None) -> bool:
     )
 
 
-def precise(home: Optional[Path] = None) -> bool:
+def precise(home: Path | None = None) -> bool:
     """Whether the phone shares in the background at Precise, the only
     precision it watches shops at (location_store)."""
     sharing = (places.view(home) or {}).get("sharing") or {}
@@ -153,7 +154,7 @@ def intent(value: Any, default: str = PICK_INTENT) -> str:
     return value if isinstance(value, str) and value in INTENTS else default
 
 
-def own_radius(value: Any, wanted: str) -> Optional[float]:
+def own_radius(value: Any, wanted: str) -> float | None:
     """A pick's own circle in metres, kept within ``wanted``'s BOUNDS; None
     when it gave none (or not a number)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
@@ -171,7 +172,7 @@ def radius(wanted: str, own: Any = None) -> dict[str, float]:
 
 def held_spot(
     value: Any, saved: Sequence[dict[str, Any]], wanted: Any = None, own: Any = None
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """The moment a look ahead pick waits for when the model named a kind of
     shop ("spot"), as its card keeps it ({"place_id", "place", "kind",
     "spot", "intent"}: ``wanted``, an opportunity unless it's another of
@@ -272,9 +273,7 @@ def reply(homes: Sequence[Path], now: float) -> dict[str, Any]:
             {
                 "id": watch["id"],
                 "query": watch["query"],
-                "until": datetime.fromtimestamp(watch["until"], timezone.utc).isoformat(
-                    timespec="seconds"
-                ),
+                "until": datetime.fromtimestamp(watch["until"], UTC).isoformat(timespec="seconds"),
                 "intent": watch["intent"],
                 "radius": watch["radius"],
             }
@@ -283,7 +282,7 @@ def reply(homes: Sequence[Path], now: float) -> dict[str, Any]:
     }
 
 
-def lateness(entry: dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
+def lateness(entry: dict[str, Any]) -> tuple[float | None, float | None]:
     """How late iOS told the app the user walked into a shop: how far inside
     its circle the phone's fix was (metres, None without a fix), and the
     seconds that took at the fix's speed (walking pace when it's slower
@@ -352,7 +351,7 @@ def entered(
             told = (
                 _entered(store.open_store(home), home, device_id, watch, entry, now, keep) or told
             )
-        except Exception:  # noqa: BLE001 — the other entries still count
+        except Exception:
             logger.warning("conduit_push: Pulse couldn't take a shop walked into", exc_info=True)
     return told
 

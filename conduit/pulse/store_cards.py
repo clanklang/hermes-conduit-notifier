@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from .store_candidate_rows import (
     _card_open,
@@ -37,10 +37,13 @@ class CardStore(StoreFile):
         with _lock, self._connect() as conn:
             columns = ", ".join(row)
             return int(
-                conn.execute(
-                    f"INSERT INTO cards({columns}) VALUES({', '.join('?' * len(row))})",
-                    tuple(row.values()),
-                ).lastrowid
+                cast(
+                    int,
+                    conn.execute(
+                        f"INSERT INTO cards({columns}) VALUES({', '.join('?' * len(row))})",
+                        tuple(row.values()),
+                    ).lastrowid,
+                )
             )
 
     def add_cards(
@@ -91,10 +94,13 @@ class CardStore(StoreFile):
                     return []
                 ids = [
                     int(
-                        conn.execute(
-                            f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
-                            tuple(row.values()),
-                        ).lastrowid
+                        cast(
+                            int,
+                            conn.execute(
+                                f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
+                                tuple(row.values()),
+                            ).lastrowid,
+                        )
                     )
                     for row in rows
                 ]
@@ -113,10 +119,13 @@ class CardStore(StoreFile):
                     else:
                         row = change["fallback"]
                         card_id = int(
-                            conn.execute(
-                                f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
-                                tuple(row.values()),
-                            ).lastrowid
+                            cast(
+                                int,
+                                conn.execute(
+                                    f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
+                                    tuple(row.values()),
+                                ).lastrowid,
+                            )
                         )
                     if change.get("link") is not None:
                         conn.execute(

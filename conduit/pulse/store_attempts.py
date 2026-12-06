@@ -91,7 +91,8 @@ class AttemptStore(StoreFile):
         detail: str | None = None,
         turn_id: str | None = None,
     ) -> None:
-        sets, values = ["updated_at=?"], [time.time()]
+        sets = ["updated_at=?"]
+        values: list[float | str] = [time.time()]
         for column, value in (("state", state), ("detail", detail), ("turn_id", turn_id)):
             if value is not None:
                 sets.append(f"{column}=?")

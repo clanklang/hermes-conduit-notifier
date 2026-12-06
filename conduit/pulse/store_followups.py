@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 from .store_file import (
     StoreFile,
@@ -38,10 +38,13 @@ class FollowupStore(StoreFile):
             conn.execute("BEGIN IMMEDIATE")
             try:
                 item_id = int(
-                    conn.execute(
-                        f"INSERT INTO items({', '.join(columns)}) VALUES({','.join('?' * len(columns))})",
-                        tuple(row[column] for column in columns),
-                    ).lastrowid
+                    cast(
+                        int,
+                        conn.execute(
+                            f"INSERT INTO items({', '.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                            tuple(row[column] for column in columns),
+                        ).lastrowid,
+                    )
                 )
                 conn.execute(
                     "INSERT INTO followups(item_id, next_check_at, decision, created_at, updated_at) "

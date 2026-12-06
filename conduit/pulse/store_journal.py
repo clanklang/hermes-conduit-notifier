@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from .store_candidate_rows import (
     _brought_rows,
@@ -164,10 +164,13 @@ class JournalStore(StoreFile):
                     conn.execute("ROLLBACK")
                     return made
                 card_id = int(
-                    conn.execute(
-                        f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
-                        tuple(row.values()),
-                    ).lastrowid
+                    cast(
+                        int,
+                        conn.execute(
+                            f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
+                            tuple(row.values()),
+                        ).lastrowid,
+                    )
                 )
                 conn.execute("UPDATE candidates SET card_id=? WHERE id=?", (card_id, candidate_id))
                 conn.execute("COMMIT")
@@ -233,11 +236,14 @@ class JournalStore(StoreFile):
                 for n in sorted(cards):
                     card = cards[n]
                     card_id = int(
-                        conn.execute(
-                            f"INSERT INTO cards({', '.join(card)}) "
-                            f"VALUES({', '.join('?' * len(card))})",
-                            tuple(card.values()),
-                        ).lastrowid
+                        cast(
+                            int,
+                            conn.execute(
+                                f"INSERT INTO cards({', '.join(card)}) "
+                                f"VALUES({', '.join('?' * len(card))})",
+                                tuple(card.values()),
+                            ).lastrowid,
+                        )
                     )
                     conn.execute("UPDATE candidates SET card_id=? WHERE id=?", (card_id, ids[n]))
                     made.append(card_id)
