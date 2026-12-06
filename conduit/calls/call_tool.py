@@ -21,8 +21,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from ... import call_watches  # ty: ignore[import-not-found]
-from . import calls
+from . import call_watches, calls
 
 logger = logging.getLogger("hermes.plugins.conduit_push")
 
