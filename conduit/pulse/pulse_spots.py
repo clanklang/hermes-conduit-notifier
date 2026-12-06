@@ -85,9 +85,11 @@ WALK_MPS = 1.4
 # Each intent's circle, in metres, walking and driving: an opportunity's
 # broad (worth a detour), an errand's and an arrival's about as tight as iOS
 # reliably tells an app it entered one.
-INTENTS = {"opportunity": {"walk": 750.0, "drive": 3000.0},
-           "errand": {"walk": 100.0, "drive": 100.0},
-           "arrival": {"walk": 100.0, "drive": 100.0}}
+INTENTS = {
+    "opportunity": {"walk": 750.0, "drive": 3000.0},
+    "errand": {"walk": 100.0, "drive": 100.0},
+    "arrival": {"walk": 100.0, "drive": 100.0},
+}
 # How far a pick's own circle may go for each intent ("radius_m").
 BOUNDS = {"opportunity": (500.0, 5000.0), "errand": (50.0, 300.0), "arrival": (50.0, 300.0)}
 PICK_INTENT = "opportunity"
@@ -105,7 +107,11 @@ def on(pulse_store: Any) -> bool:
 def reads(pulse_store: Any, now: float, home: Optional[Path] = None) -> bool:
     """Whether the phone may watch shops for this Pulse: Pulse, Where you
     are and walking past on, and the phone sharing in the background."""
-    return bool(pulse_store.get("enabled")) and on(pulse_store) and places.reads(pulse_store, now, home)
+    return (
+        bool(pulse_store.get("enabled"))
+        and on(pulse_store)
+        and places.reads(pulse_store, now, home)
+    )
 
 
 def precise(home: Optional[Path] = None) -> bool:
@@ -137,7 +143,8 @@ def only_saved(searched: str) -> bool:
     """Whether search words name what only a saved place can be ("home",
     "my office"): never a shop to search for."""
     kinds = {word for words_ in places.KIND_KEYS.values() for word in words_} | {
-        places._phrase(words_) for kind in places.KIND_WORDS.values() for words_ in kind}
+        places._phrase(words_) for kind in places.KIND_WORDS.values() for words_ in kind
+    }
     return places._phrase(searched) in kinds
 
 
@@ -162,8 +169,9 @@ def radius(wanted: str, own: Any = None) -> dict[str, float]:
     return {"walk": mine, "drive": mine} if mine is not None else dict(INTENTS[wanted])
 
 
-def held_spot(value: Any, saved: Sequence[dict[str, Any]], wanted: Any = None,
-              own: Any = None) -> Optional[dict[str, Any]]:
+def held_spot(
+    value: Any, saved: Sequence[dict[str, Any]], wanted: Any = None, own: Any = None
+) -> Optional[dict[str, Any]]:
     """The moment a look ahead pick waits for when the model named a kind of
     shop ("spot"), as its card keeps it ({"place_id", "place", "kind",
     "spot", "intent"}: ``wanted``, an opportunity unless it's another of
@@ -175,8 +183,13 @@ def held_spot(value: Any, saved: Sequence[dict[str, Any]], wanted: Any = None,
     if not searched or places.place_for(said, saved) is not None or only_saved(searched):
         return None
     kept = intent(wanted)
-    held = {"place_id": PREFIX + places._phrase(searched), "place": said, "kind": KIND, "spot": searched,
-            "intent": kept}
+    held = {
+        "place_id": PREFIX + places._phrase(searched),
+        "place": said,
+        "kind": KIND,
+        "spot": searched,
+        "intent": kept,
+    }
     mine = own_radius(own, kept)
     return held if mine is None else {**held, "radius_m": mine}
 
@@ -196,12 +209,24 @@ def watches(pulse_store: Any, home: Path, now: float) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for card in pulse_store.moment_cards():
         wait = places.held(card)
-        if (card["done"] or wait.get("kind") != KIND or "reached_at" in wait or not wait.get("spot")
-                or _until(wait) <= now):
+        if (
+            card["done"]
+            or wait.get("kind") != KIND
+            or "reached_at" in wait
+            or not wait.get("spot")
+            or _until(wait) <= now
+        ):
             continue
         wanted = intent(wait.get("intent"))
-        found.append({"id": f"c{card['id']}", "query": str(wait["spot"]), "until": _until(wait),
-                      "intent": wanted, "radius": radius(wanted, wait.get("radius_m"))})
+        found.append(
+            {
+                "id": f"c{card['id']}",
+                "query": str(wait["spot"]),
+                "until": _until(wait),
+                "intent": wanted,
+                "radius": radius(wanted, wait.get("radius_m")),
+            }
+        )
     saved = places.saved(places.view(home))
     for item in places.waiting(pulse_store, "arrive"):
         said = item.get("place_words")
@@ -210,8 +235,15 @@ def watches(pulse_store: Any, home: Path, now: float) -> list[dict[str, Any]]:
             continue  # a saved place's, or one only a saved place can be ("home")
         end = min(followup.place_wait_end(item), now + ITEM_WATCH_S)
         if end > now:
-            found.append({"id": f"i{item['id']}", "query": searched, "until": end, "intent": ITEM_INTENT,
-                          "radius": radius(ITEM_INTENT)})
+            found.append(
+                {
+                    "id": f"i{item['id']}",
+                    "query": searched,
+                    "until": end,
+                    "intent": ITEM_INTENT,
+                    "radius": radius(ITEM_INTENT),
+                }
+            )
     found.sort(key=lambda watch: (watch["until"], watch["id"]))
     unique: dict[tuple[str, str], dict[str, Any]] = {}
     for watch in found:
@@ -230,13 +262,25 @@ def reply(homes: Sequence[Path], now: float) -> dict[str, Any]:
             continue
         # A profile that can't be read raises: no list at all, so the phone
         # keeps what it watches instead of hearing there's nothing.
-        found += [{**watch, "id": f"{index}.{watch['id']}"}
-                  for watch in watches(store.open_store(Path(home)), Path(home), now)]
+        found += [
+            {**watch, "id": f"{index}.{watch['id']}"}
+            for watch in watches(store.open_store(Path(home)), Path(home), now)
+        ]
     found.sort(key=lambda watch: (watch["until"], watch["id"]))
-    return {"spots": [{"id": watch["id"], "query": watch["query"],
-                       "until": datetime.fromtimestamp(watch["until"], timezone.utc).isoformat(timespec="seconds"),
-                       "intent": watch["intent"], "radius": watch["radius"]}
-                      for watch in found[:MAX_WATCHES]]}
+    return {
+        "spots": [
+            {
+                "id": watch["id"],
+                "query": watch["query"],
+                "until": datetime.fromtimestamp(watch["until"], timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
+                "intent": watch["intent"],
+                "radius": watch["radius"],
+            }
+            for watch in found[:MAX_WATCHES]
+        ]
+    }
 
 
 def lateness(entry: dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
@@ -277,11 +321,18 @@ def close_enough(entry: dict[str, Any], wanted: str, own: Any = None) -> bool:
 
 def reach(entry: dict[str, Any]) -> str:
     """The narrowest of INTENTS an entry was close enough for."""
-    return next(wanted for wanted in ("arrival", "errand", "opportunity") if close_enough(entry, wanted))
+    return next(
+        wanted for wanted in ("arrival", "errand", "opportunity") if close_enough(entry, wanted)
+    )
 
 
-def entered(homes: Sequence[Path], device_id: str, entries: Sequence[dict[str, Any]], now: float,
-            keep: bool = True) -> bool:
+def entered(
+    homes: Sequence[Path],
+    device_id: str,
+    entries: Sequence[dict[str, Any]],
+    now: float,
+    keep: bool = True,
+) -> bool:
     """The shops the phone said the user walked into (location_store's
     parsed "spot_entries"): each kept with its timing by the profile whose
     watch it was ("0.c12": the first of ``homes``), and made a moment there
@@ -298,34 +349,67 @@ def entered(homes: Sequence[Path], device_id: str, entries: Sequence[dict[str, A
         try:
             if not (home / store.DB_NAME).exists():
                 continue
-            told = _entered(store.open_store(home), home, device_id, watch, entry, now, keep) or told
+            told = (
+                _entered(store.open_store(home), home, device_id, watch, entry, now, keep) or told
+            )
         except Exception:  # noqa: BLE001 — the other entries still count
             logger.warning("conduit_push: Pulse couldn't take a shop walked into", exc_info=True)
     return told
 
 
-def _entered(pulse_store: Any, home: Path, device_id: str, watch: str, entry: dict[str, Any], now: float,
-             keep: bool = True) -> bool:
+def _entered(
+    pulse_store: Any,
+    home: Path,
+    device_id: str,
+    watch: str,
+    entry: dict[str, Any],
+    now: float,
+    keep: bool = True,
+) -> bool:
     if not reads(pulse_store, now, home):
         return False
     searched, wanted, own = _watched(pulse_store, watch)
     if not searched or watch not in {found["id"] for found in watches(pulse_store, home, now)}:
-        return False  # done, reached or gone since, or not this profile's watch: nothing waits for it
+        return (
+            False  # done, reached or gone since, or not this profile's watch: nothing waits for it
+        )
     depth, late = lateness(entry)
     confirmed = close_enough(entry, wanted, own)
     # A watch with its own wider circle counts its entries for its intent.
     reached = max(reach(entry), wanted if confirmed else "opportunity", key=places.REACH.index)
     moment_id = f"{device_id}/{entry['id']}"
-    moment = {"id": moment_id, "place_id": PREFIX + places._phrase(searched), "place": entry["name"], "kind": KIND,
-              "on": "arrive", "at": entry["at"], "keep": keep, "reach": reached}
+    moment = {
+        "id": moment_id,
+        "place_id": PREFIX + places._phrase(searched),
+        "place": entry["name"],
+        "kind": KIND,
+        "on": "arrive",
+        "at": entry["at"],
+        "keep": keep,
+        "reach": reached,
+    }
     if not keep:
         return confirmed and places.arrived(pulse_store, [moment], now)
-    pulse_store.add_spot_entry({
-        "id": moment_id, "device": device_id, "watch": watch, "query": searched, "name": entry["name"],
-        "at": entry["at"], "received_at": now, "distance_m": entry.get("distance_m"),
-        "accuracy_m": entry.get("accuracy_m"), "speed_mps": entry.get("speed_mps"), "radius_m": entry.get("radius_m"),
-        "depth_m": depth, "late_s": late, "intent": wanted, "confirmed": int(confirmed),
-        "moment": moment_id if confirmed else ""})
+    pulse_store.add_spot_entry(
+        {
+            "id": moment_id,
+            "device": device_id,
+            "watch": watch,
+            "query": searched,
+            "name": entry["name"],
+            "at": entry["at"],
+            "received_at": now,
+            "distance_m": entry.get("distance_m"),
+            "accuracy_m": entry.get("accuracy_m"),
+            "speed_mps": entry.get("speed_mps"),
+            "radius_m": entry.get("radius_m"),
+            "depth_m": depth,
+            "late_s": late,
+            "intent": wanted,
+            "confirmed": int(confirmed),
+            "moment": moment_id if confirmed else "",
+        }
+    )
     pulse_store.prune_spot_entries(now - KEEP_S)
     return confirmed and places.arrived(pulse_store, [moment], now)
 
@@ -341,7 +425,9 @@ def _watched(pulse_store: Any, watch: str) -> tuple[str, str, Any]:
         if card is None or card["done"] or wait.get("kind") != KIND or "reached_at" in wait:
             return "", PICK_INTENT, None
         return str(wait.get("spot") or ""), intent(wait.get("intent")), wait.get("radius_m")
-    item = next((item for item in places.waiting(pulse_store, "arrive") if item["id"] == number), None)
+    item = next(
+        (item for item in places.waiting(pulse_store, "arrive") if item["id"] == number), None
+    )
     return (query(item.get("place_words")) if item is not None else ""), ITEM_INTENT, None
 
 
@@ -354,9 +440,13 @@ def phone_said(pulse_store: Any, room: Any, now: float) -> None:
 def describe(entry: dict[str, Any], zone: tzinfo) -> str:
     """A shop walked into as `pulse spots` lists it."""
     when = datetime.fromtimestamp(float(entry["at"]), zone).strftime("%a %d %b %H:%M")
-    timing = ("nothing to tell how late" if entry.get("depth_m") is None else
-              f"{entry['depth_m']:.0f} m inside, about {entry['late_s']:.0f} s late" +
-              (f" (fix ±{entry['accuracy_m']:.0f} m)" if entry.get("accuracy_m") is not None else ""))
-    counted = "" if entry.get("confirmed", 1) else f", not close enough for an {entry.get('intent')}"
+    timing = (
+        "nothing to tell how late"
+        if entry.get("depth_m") is None
+        else f"{entry['depth_m']:.0f} m inside, about {entry['late_s']:.0f} s late"
+        + (f" (fix ±{entry['accuracy_m']:.0f} m)" if entry.get("accuracy_m") is not None else "")
+    )
+    counted = (
+        "" if entry.get("confirmed", 1) else f", not close enough for an {entry.get('intent')}"
+    )
     return f"- {when}: {entry['name']} ({entry['query']}, {entry.get('intent') or PICK_INTENT}), {timing}{counted}"
-

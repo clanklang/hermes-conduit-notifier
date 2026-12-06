@@ -206,11 +206,16 @@ def next_pick(pulse_store: Any) -> dict | None:
     reached = [
         card
         for card in pulse_store.moment_cards()
-        if not card["done"] and "reached_at" in held(card) and "attempt" not in held(card)
+        if not card["done"]
+        and (moment := held(card)) is not None
+        and "reached_at" in moment
+        and "attempt" not in moment
     ]
-    return min(
-        reached, key=lambda card: (float(held(card)["reached_at"]), card["id"]), default=None
-    )
+
+    def reached_key(card: dict) -> tuple[float, int]:
+        return float(held(card)["reached_at"]), card["id"]
+
+    return min(reached, key=reached_key, default=None)
 
 
 def sending(pulse_store: Any, card: dict, item_id: str) -> bool:

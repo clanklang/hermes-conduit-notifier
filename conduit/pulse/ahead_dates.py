@@ -192,6 +192,7 @@ def date_row(entry: pulse_dates.Coming, said: dict, zone: tzinfo) -> dict:
 
 def _deadline_row(entry: pulse_dates.Coming, said: dict, zone: tzinfo) -> dict:
     item = entry.date.item
+    assert item is not None
     base = {"bring_up": True, "value": 4, **said, "kind": pulse_dates.DEADLINE}
     row = (
         candidates.found_row({**base, "line": said.get("line")}, {}, zone)

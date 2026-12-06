@@ -93,7 +93,9 @@ def private_item(item: Optional[dict]) -> bool:
     whose words are private."""
     if item is None:
         return False
-    return (bool(item.get("every_year")) and item.get("occasion") in dates.GIFTS) or private_words(item.get("text"))
+    return (bool(item.get("every_year")) and item.get("occasion") in dates.GIFTS) or private_words(
+        item.get("text")
+    )
 
 
 def private_row(pulse_store: Optional[Any], row: dict) -> bool:
@@ -112,11 +114,13 @@ def private_row(pulse_store: Optional[Any], row: dict) -> bool:
         return private_words(row.get("why"))
     if ref.startswith("date:person:"):
         return True  # a picked person's birthday
-    item_id = row.get("item_id") if row.get("origin") in (candidates.MEMORY, candidates.DATE) else None
+    item_id = (
+        row.get("item_id") if row.get("origin") in (candidates.MEMORY, candidates.DATE) else None
+    )
     fact = _FACT_REF.match(ref)
     if fact:
         item_id = int(fact.group(1))
-    after = ref[len(candidates.AFTER_ITEM):] if ref.startswith(candidates.AFTER_ITEM) else ""
+    after = ref[len(candidates.AFTER_ITEM) :] if ref.startswith(candidates.AFTER_ITEM) else ""
     if after.isdecimal():
         item_id = int(after)
     if not isinstance(item_id, int) or isinstance(item_id, bool):
@@ -126,12 +130,21 @@ def private_row(pulse_store: Optional[Any], row: dict) -> bool:
 
 def quiet_picks(picks: Sequence[dict]) -> bool:
     """Whether a report's pushed picks are all interests or far off."""
-    return bool(picks) and all(pick.get("kind") in QUIET_KINDS or pick.get("band") in QUIET_BANDS
-                               for pick in picks)
+    return bool(picks) and all(
+        pick.get("kind") in QUIET_KINDS or pick.get("band") in QUIET_BANDS for pick in picks
+    )
 
 
-def level(pulse_store: Any, *, moment: bool, cant_wait: bool, quiet: bool, busy: Optional[tuple[str, Any]],
-          zone: tzinfo, now: float) -> str:
+def level(
+    pulse_store: Any,
+    *,
+    moment: bool,
+    cant_wait: bool,
+    quiet: bool,
+    busy: Optional[tuple[str, Any]],
+    zone: tzinfo,
+    now: float,
+) -> str:
     """A Pulse push's level: time-sensitive for ``moment`` (a place's
     moment); else passive while ``busy`` (pulse_hours.busy, driving aside);
     else time-sensitive for ``cant_wait`` (a follow-up that can't wait);
@@ -167,4 +180,8 @@ def sent_today(stored: Any, day: str) -> int:
     if not isinstance(stored, dict) or stored.get("day") != day:
         return 0
     count = stored.get("count")
-    return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else TIME_SENSITIVE_DAILY
+    return (
+        count
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0
+        else TIME_SENSITIVE_DAILY
+    )

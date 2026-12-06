@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any
 
 from . import pulse_hermes as hermes
 from . import pulse_ledger as ledger
@@ -90,7 +91,7 @@ def stop(pulse_store: store.PulseStore) -> None:
     pulse_store.prune_claims(float("inf"))
 
 
-def judged_from(pulse_store: store.PulseStore) -> Optional[float]:
+def judged_from(pulse_store: store.PulseStore) -> float | None:
     """The first moment a turn can start and be judged: FROM, plus the time
     every process takes to see Pulse on (pulse_ledger.ENABLED_TTL_S); None
     while there's none."""
@@ -115,12 +116,18 @@ def does(outcome: dict, action: str) -> bool:
     if tool.startswith("conduit_"):
         return False  # its actions say what it did
     # Words as written: sendMessage and send_message alike.
-    words = [word.lower() for word in _WORD.findall(f"{outcome.get('tool') or ''} {outcome.get('action') or ''}")]
-    return (any(word.startswith(NAMED[action]) for word in words)
-            and not any(word.startswith(READS + REMOVES) for word in words))
+    words = [
+        word.lower()
+        for word in _WORD.findall(f"{outcome.get('tool') or ''} {outcome.get('action') or ''}")
+    ]
+    return any(word.startswith(NAMED[action]) for word in words) and not any(
+        word.startswith(READS + REMOVES) for word in words
+    )
 
 
-def turn(rows: Sequence[Any], row_id: int, home: Path, chat_id: str) -> Optional[tuple[float, Optional[float]]]:
+def turn(
+    rows: Sequence[Any], row_id: int, home: Path, chat_id: str
+) -> tuple[float, float | None] | None:
     """The turn row ``row_id`` of ``rows`` (a chat's rows, oldest first) is
     in: from the user's message before it, in ``rows`` or else earlier in
     the chat, to their next one (None while there's none). None when no
@@ -128,7 +135,9 @@ def turn(rows: Sequence[Any], row_id: int, home: Path, chat_id: str) -> Optional
     index = next((n for n, row in enumerate(rows) if row["id"] == row_id), None)
     if index is None:
         return None
-    start_at = next((row["timestamp"] for row in reversed(rows[:index]) if row["role"] == "user"), None)
+    start_at = next(
+        (row["timestamp"] for row in reversed(rows[:index]) if row["role"] == "user"), None
+    )
     if start_at is None:
         try:
             before = hermes.user_row_before(home, chat_id=chat_id, before_id=row_id, max_chars=1)
@@ -137,12 +146,19 @@ def turn(rows: Sequence[Any], row_id: int, home: Path, chat_id: str) -> Optional
         if before is None:
             return None
         start_at = before["timestamp"]
-    end_at = next((row["timestamp"] for row in rows[index + 1:] if row["role"] == "user"), None)
+    end_at = next((row["timestamp"] for row in rows[index + 1 :] if row["role"] == "user"), None)
     return float(start_at), None if end_at is None else float(end_at)
 
 
-def judge(pulse_store: store.PulseStore, home: Path, chat_id: str, found: Sequence[dict], rows: Sequence[Any], *,
-          now: float) -> list[dict]:
+def judge(
+    pulse_store: store.PulseStore,
+    home: Path,
+    chat_id: str,
+    found: Sequence[dict],
+    rows: Sequence[Any],
+    *,
+    now: float,
+) -> list[dict]:
     """The claims memory ``found`` in a chunk of ``rows`` (pulse_memory),
     each with its turn, the call that backed it ("" for none) and its
     turn's calls, as pulse_store.advance keeps them; the ones in a turn
@@ -155,13 +171,26 @@ def judge(pulse_store: store.PulseStore, home: Path, chat_id: str, found: Sequen
         bounds = turn(rows, claim["message_id"], home, chat_id)
         if bounds is None or bounds[0] < since:
             continue
-        calls = sorted(pulse_store.outcomes_between(chat_id, bounds[0], now if bounds[1] is None else bounds[1],
-                                                    TURN_CALLS), key=lambda row: (row["at"], row["id"]))
-        backing = next((row for row in calls if row["status"] == "ok" and does(row, claim["action"])), None)
+        calls = sorted(
+            pulse_store.outcomes_between(
+                chat_id, bounds[0], now if bounds[1] is None else bounds[1], TURN_CALLS
+            ),
+            key=lambda row: (row["at"], row["id"]),
+        )
+        backing = next(
+            (row for row in calls if row["status"] == "ok" and does(row, claim["action"])), None
+        )
         lines = [ledger.line(row) for row in calls[:SHOWN_CALLS]]
         if len(calls) > SHOWN_CALLS:
             lines.append(f"(and {len(calls) - SHOWN_CALLS} more)")
-        judged.append({**claim, "turn_from": bounds[0], "turn_to": bounds[1],
-                       "backed_by": ledger.line(backing) if backing else "",
-                       "calls_json": json.dumps(lines, ensure_ascii=False), "kept_at": now})
+        judged.append(
+            {
+                **claim,
+                "turn_from": bounds[0],
+                "turn_to": bounds[1],
+                "backed_by": ledger.line(backing) if backing else "",
+                "calls_json": json.dumps(lines, ensure_ascii=False),
+                "kept_at": now,
+            }
+        )
     return judged

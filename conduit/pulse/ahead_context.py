@@ -232,7 +232,7 @@ def calendar_section(
                     key = (
                         f"r{len(reminders) + 1}" if reminders is not None and item.get("id") else ""
                     )
-                    if key:
+                    if key and reminders is not None:
                         reminders[key] = item
                     lines.append(
                         f"- {key + ' ' if key else ''}{_runtime._clip(item.get('title'), 100)} "

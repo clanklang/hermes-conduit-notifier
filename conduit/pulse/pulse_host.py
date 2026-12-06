@@ -28,8 +28,9 @@ import re
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any
 
 RESUME = "session.resume"
 SUBMIT = "prompt.submit"
@@ -44,14 +45,16 @@ TAKEOVER_TIMEOUT_S = 20.0
 HANDS_OVER_FROM = (0, 22, 6)
 # The one takeover worker that may still be waiting on Hermes' lock: while it
 # is, a new takeover waits for it instead of starting another thread.
-_worker: Optional[threading.Thread] = None
+_worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
 class Sent:
     ok: bool
-    status: str  # "streaming" (running now), "queued" (behind a turn in progress), or "" when refused
+    status: (
+        str  # "streaming" (running now), "queued" (behind a turn in progress), or "" when refused
+    )
     detail: str = ""
 
 
@@ -59,9 +62,12 @@ def _authority_chats() -> Any:
     """The gateway's session authority in this process (gateway_chats.py), or None."""
     try:
         from ... import gateway_chats  # ty: ignore[import-not-found]
+
         return gateway_chats.session_api()
-    except Exception:  # noqa: BLE001 — a partial install: no chats to send into
-        logger.warning("conduit_push: Pulse couldn't reach the gateway's session authority", exc_info=True)
+    except Exception:
+        logger.warning(
+            "conduit_push: Pulse couldn't reach the gateway's session authority", exc_info=True
+        )
         return None
 
 
@@ -69,7 +75,7 @@ def gateway_runs_here() -> bool:
     return getattr(sys.modules.get("gateway.run_api"), "_ACTIVE_RUNNER", None) is not None
 
 
-def _methods() -> Optional[dict[str, Callable[..., Any]]]:
+def _methods() -> dict[str, Callable[..., Any]] | None:
     # Only a process that already runs the session host has it loaded;
     # importing it anywhere else would start one. A gateway's listener loads
     # it too, but its chats are the authority's.
@@ -105,7 +111,7 @@ def take_over(session_ids: list[str]) -> str:
     global _worker
     try:
         from ... import chat_takeover as takeover  # ty: ignore[import-not-found]
-    except Exception as error:  # noqa: BLE001 — a partial install: a reason, not a crash
+    except Exception as error:
         return f"takeover failed: {type(error).__name__}"
     abandoned = threading.Event()
     outcome: list[str] = []
@@ -113,12 +119,22 @@ def take_over(session_ids: list[str]) -> str:
     def run() -> None:
         try:
             registry, turn_marker = takeover.modules()
-            outcome.append(str(takeover.take_over_session(
-                session_ids, registry=registry, turn_marker=turn_marker, home=takeover.home(), by="Pulse",
-                abandoned=abandoned).get("status") or ""))
+            outcome.append(
+                str(
+                    takeover.take_over_session(
+                        session_ids,
+                        registry=registry,
+                        turn_marker=turn_marker,
+                        home=takeover.home(),
+                        by="Pulse",
+                        abandoned=abandoned,
+                    ).get("status")
+                    or ""
+                )
+            )
         except takeover.TakeoverError as error:
             outcome.append(str(error))
-        except Exception as error:  # noqa: BLE001 — a reason for `pulse status`, never a crash in the loop
+        except Exception as error:
             outcome.append(f"takeover failed: {type(error).__name__}")
 
     with _worker_lock:
@@ -137,8 +153,14 @@ def take_over(session_ids: list[str]) -> str:
     return outcome[0] if outcome else "takeover failed"
 
 
-def send(chat_id: str, text: str, *, profile: str = "", model: Optional[dict] = None,
-         taking_over: Optional[Callable[[list[str]], str]] = None) -> Sent:
+def send(
+    chat_id: str,
+    text: str,
+    *,
+    profile: str = "",
+    model: dict | None = None,
+    taking_over: Callable[[list[str]], str] | None = None,
+) -> Sent:
     """Reopens the chat (the live session when someone has it open) and
     submits ``text`` as a hidden turn. A chat busy with a turn queues it
     behind that turn instead of interrupting it. With ``model``
@@ -158,28 +180,43 @@ def send(chat_id: str, text: str, *, profile: str = "", model: Optional[dict] = 
     resumed = methods[RESUME](rid, params)
     if not isinstance(resumed, dict) or "error" in resumed:
         return Sent(False, "", _open_refused(resumed))
-    sid = ((resumed.get("result") or {}).get("session_id") or "") if isinstance(resumed.get("result"), dict) else ""
+    sid = (
+        ((resumed.get("result") or {}).get("session_id") or "")
+        if isinstance(resumed.get("result"), dict)
+        else ""
+    )
     if not sid:
         return Sent(False, "", "couldn't open the chat: no session id came back")
     if model:
         _use_model(methods, sid, resumed.get("result"), model)
+
     def submit() -> Any:
         # A request id per call: the resend is a new request, not the refused one.
-        return methods[SUBMIT](f"pulse-{uuid.uuid4().hex[:12]}",
-                               {"session_id": sid, "text": text, "display_kind": "hidden", "queued": True})
+        return methods[SUBMIT](
+            f"pulse-{uuid.uuid4().hex[:12]}",
+            {"session_id": sid, "text": text, "display_kind": "hidden", "queued": True},
+        )
 
     submitted, taken = submit(), ""
     if _not_owned(submitted):
         taken = (taking_over or take_over)(list(dict.fromkeys([chat_id, sid])))
         if taken not in ("free", "taken_over", "same_host"):
-            return Sent(False, "", f"the chat refused the turn: {_message(submitted)} "
-                                   f"(Pulse couldn't take it over: {taken or 'unknown'})")
+            return Sent(
+                False,
+                "",
+                f"the chat refused the turn: {_message(submitted)} "
+                f"(Pulse couldn't take it over: {taken or 'unknown'})",
+            )
         if model:  # the surface that held the chat may have kept it from switching
             _use_model(methods, sid, resumed.get("result"), model)
         submitted = submit()
         if _not_owned(submitted):
-            return Sent(False, "", f"the chat refused the turn again after Pulse took it over ({taken}): "
-                                   f"{_message(submitted)}")
+            return Sent(
+                False,
+                "",
+                f"the chat refused the turn again after Pulse took it over ({taken}): "
+                f"{_message(submitted)}",
+            )
     if not isinstance(submitted, dict) or "error" in submitted:
         after = f" after Pulse took it over ({taken})" if taken else ""
         return Sent(False, "", f"the chat refused the turn{after}: {_message(submitted)}")
@@ -205,19 +242,31 @@ def _use_model(methods: dict[str, Callable[..., Any]], sid: str, resumed: Any, m
     refusal leaves the chat's own model: the turn still goes."""
     name, provider = str(model.get("model") or ""), str(model.get("provider") or "")
     info = resumed.get("info") if isinstance(resumed, dict) else None
-    if isinstance(info, dict) and info.get("model") == name and (not provider or info.get("provider") == provider):
+    if (
+        isinstance(info, dict)
+        and info.get("model") == name
+        and (not provider or info.get("provider") == provider)
+    ):
         return
-    if not plain_flag_value(name) or (provider and not plain_flag_value(provider)) or CONFIG_SET not in methods:
+    if (
+        not plain_flag_value(name)
+        or (provider and not plain_flag_value(provider))
+        or CONFIG_SET not in methods
+    ):
         return
     value = f"{name} --provider {provider} --session" if provider else f"{name} --session"
     try:
-        result = methods[CONFIG_SET](f"pulse-{uuid.uuid4().hex[:12]}", {
-            "key": "model", "session_id": sid, "value": value, "confirm_expensive_model": True})
-    except Exception:  # noqa: BLE001 — the turn goes on the chat's own model
+        result = methods[CONFIG_SET](
+            f"pulse-{uuid.uuid4().hex[:12]}",
+            {"key": "model", "session_id": sid, "value": value, "confirm_expensive_model": True},
+        )
+    except Exception:
         logger.warning("conduit_push: Pulse couldn't put its chat on %s", name, exc_info=True)
         return
     if not isinstance(result, dict) or "error" in result:
-        logger.warning("conduit_push: Pulse couldn't put its chat on %s: %s", name, _message(result))
+        logger.warning(
+            "conduit_push: Pulse couldn't put its chat on %s: %s", name, _message(result)
+        )
 
 
 def _not_owned(response: Any) -> bool:
@@ -236,8 +285,10 @@ def _open_refused(response: Any) -> str:
         return f"couldn't open the chat: {_message(response)}"
     version = hermes_version()
     if version is not None and version < HANDS_OVER_FROM:
-        return (f"Update Hermes to 0.22.6 or newer: {'.'.join(map(str, version))} can't move "
-                f"Hermes Desktop's chat to the gateway ({_message(response)})")
+        return (
+            f"Update Hermes to 0.22.6 or newer: {'.'.join(map(str, version))} can't move "
+            f"Hermes Desktop's chat to the gateway ({_message(response)})"
+        )
     return f"Set Pulse up again in Settings > Pulse: Hermes couldn't open its chat ({_message(response)})"
 
 
@@ -249,15 +300,18 @@ def _not_found(response: Any) -> bool:
     if isinstance(data, dict) and data.get("reason") == "not_found":
         return True  # the gateway's session authority
     message = str(error.get("message") or "")
-    return message == "not_found" or (error.get("code") == 4007 and "not found" in message)  # the session host's
+    return message == "not_found" or (
+        error.get("code") == 4007 and "not found" in message
+    )  # the session host's
 
 
-def hermes_version() -> Optional[tuple[int, int, int]]:
+def hermes_version() -> tuple[int, int, int] | None:
     """The running Hermes' version as (major, minor, patch), or None."""
     try:
-        from hermes_cli import __version__ as version
+        from hermes_cli import __version__ as version  # ty: ignore[import-not-found]
+
         found = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(version or ""))
-    except Exception:  # noqa: BLE001 — no Hermes to read: no version advice
+    except Exception:
         return None
     return (int(found[1]), int(found[2]), int(found[3])) if found else None
 
@@ -276,16 +330,24 @@ class _Unheard:
         return True
 
 
-def _send_on_authority(chats: Any, chat_id: str, text: str, *, profile: str = "",
-                       model: Optional[dict] = None) -> Sent:
+def _send_on_authority(
+    chats: Any, chat_id: str, text: str, *, profile: str = "", model: dict | None = None
+) -> Sent:
     """``send`` on the gateway's listener: the authority takes the turn in its
     FIFO behind any running one (it has no busy refusal): queued, or
     streaming when the authority starts it at once."""
     transport = _Unheard()
 
     def call(method: str, params: dict[str, Any]) -> Any:
-        return chats.dispatch({"jsonrpc": "2.0", "id": f"pulse-{uuid.uuid4().hex[:12]}", "method": method,
-                               "params": params}, transport)
+        return chats.dispatch(
+            {
+                "jsonrpc": "2.0",
+                "id": f"pulse-{uuid.uuid4().hex[:12]}",
+                "method": method,
+                "params": params,
+            },
+            transport,
+        )
 
     try:
         params: dict[str, Any] = {"session_id": chat_id, "omit_messages": True}
@@ -317,13 +379,15 @@ def _send_on_authority(chats: Any, chat_id: str, text: str, *, profile: str = ""
         chats.release(transport)
 
 
-def _use_model_on_authority(call: Callable[[str, dict], Any], sid: str, snapshot: dict, model: dict,
-                            profile: str) -> None:
+def _use_model_on_authority(
+    call: Callable[[str, dict], Any], sid: str, snapshot: dict, model: dict, profile: str
+) -> None:
     """``_use_model`` on the authority: a ``session.mutate`` fenced by the
     chat's revision and generation, answered with its confirm token when the
     authority asks first (the user picked the model in Settings > Pulse)."""
     name, provider = str(model.get("model") or ""), str(model.get("provider") or "")
-    info = snapshot.get("info") if isinstance(snapshot.get("info"), dict) else {}
+    info = snapshot.get("info")
+    info = info if isinstance(info, dict) else {}
     if info.get("model") == name and (not provider or info.get("provider") == provider):
         return
     if not plain_flag_value(name) or (provider and not plain_flag_value(provider)):
@@ -331,21 +395,34 @@ def _use_model_on_authority(call: Callable[[str, dict], Any], sid: str, snapshot
     payload: dict[str, Any] = {"model": name, **({"provider": provider} if provider else {})}
     try:
         for _ in range(2):
-            params: dict[str, Any] = {"session_id": sid, "request_id": uuid.uuid4().hex, "operation": "model",
-                                      "payload": payload, "expected_revision": snapshot.get("revision"),
-                                      "expected_generation": snapshot.get("execution_generation")}
+            params: dict[str, Any] = {
+                "session_id": sid,
+                "request_id": uuid.uuid4().hex,
+                "operation": "model",
+                "payload": payload,
+                "expected_revision": snapshot.get("revision"),
+                "expected_generation": snapshot.get("execution_generation"),
+            }
             if profile and profile != "default":
                 params["profile"] = profile
             result = call("session.mutate", params)
             answer = result.get("result") if isinstance(result, dict) else None
             if not isinstance(answer, dict):
-                logger.warning("conduit_push: Pulse couldn't put its chat on %s: %s", name, _message(result))
+                logger.warning(
+                    "conduit_push: Pulse couldn't put its chat on %s: %s", name, _message(result)
+                )
                 return
             if answer.get("status") != "confirmation_required" or not answer.get("confirm"):
                 if answer.get("status") not in (None, "applied", "noop", "ok"):
-                    logger.warning("conduit_push: Pulse couldn't put its chat on %s: %s", name, answer.get("status"))
+                    logger.warning(
+                        "conduit_push: Pulse couldn't put its chat on %s: %s",
+                        name,
+                        answer.get("status"),
+                    )
                 return
             payload = {**payload, "confirm": answer["confirm"]}
-        logger.warning("conduit_push: Pulse's chat stayed on its own model: %s wasn't confirmed", name)
-    except Exception:  # noqa: BLE001 — the turn goes on the chat's own model
+        logger.warning(
+            "conduit_push: Pulse's chat stayed on its own model: %s wasn't confirmed", name
+        )
+    except Exception:
         logger.warning("conduit_push: Pulse couldn't put its chat on %s", name, exc_info=True)

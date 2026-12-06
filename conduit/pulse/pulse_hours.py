@@ -30,10 +30,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, Collection, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -62,23 +63,29 @@ DRIVING_FRESH_S = 15 * 60.0
 Bounds = tuple[tuple[int, int], tuple[int, int]]
 
 
-def clock(text: Any) -> Optional[tuple[int, int]]:
-    """"HH:MM" (or "H:MM") as (hour, minute), or None."""
-    found = re.fullmatch(r"([0-9]{1,2}):([0-9]{2})", text.strip()) if isinstance(text, str) else None
+def clock(text: Any) -> tuple[int, int] | None:
+    """ "HH:MM" (or "H:MM") as (hour, minute), or None."""
+    found = (
+        re.fullmatch(r"([0-9]{1,2}):([0-9]{2})", text.strip()) if isinstance(text, str) else None
+    )
     if found is None:
         return None
     hour, minute = int(found[1]), int(found[2])
     return (hour, minute) if 0 <= hour < 24 and 0 <= minute < 60 else None
 
 
-def night(pulse_store: Any) -> Optional[Bounds]:
+def night(pulse_store: Any) -> Bounds | None:
     """The night the user set, as ((hour, minute) it starts, (hour, minute)
     it ends); None when there's none. Unset or unreadable, it's
     DEFAULT_NIGHT; [] is none."""
     value = pulse_store.get(SETTING)
     if value == []:
         return None
-    start, end = (clock(value[0]), clock(value[1])) if isinstance(value, list) and len(value) == 2 else (None, None)
+    start, end = (
+        (clock(value[0]), clock(value[1]))
+        if isinstance(value, list) and len(value) == 2
+        else (None, None)
+    )
     if start is None or end is None:
         return DEFAULT_BOUNDS
     return (start, end) if start != end else None
@@ -95,7 +102,7 @@ def night_text(pulse_store: Any) -> list[str]:
     return [f"{hour:02d}:{minute:02d}" for hour, minute in found] if found else []
 
 
-def parse_night(value: Any) -> Optional[list[str]]:
+def parse_night(value: Any) -> list[str] | None:
     """A night as the settings take it: two "HH:MM" (from, to), or [] for
     none; the same time twice is none. None for anything else."""
     if value == []:
@@ -145,7 +152,7 @@ def is_night(pulse_store: Any, zone: tzinfo, at: float) -> bool:
     return found is not None and part(found, zone, at) == NIGHT
 
 
-def night_starts(pulse_store: Any, zone: tzinfo, at: float) -> Optional[float]:
+def night_starts(pulse_store: Any, zone: tzinfo, at: float) -> float | None:
     """When the night the user set next starts from ``at`` on: ``at`` when
     it's night then; None when there's none."""
     found = night(pulse_store)
@@ -153,7 +160,9 @@ def night_starts(pulse_store: Any, zone: tzinfo, at: float) -> Optional[float]:
         return None
     if part(found, zone, at) == NIGHT:
         return at
-    return next((edge for edge in _edges(found, zone, at) if part(found, zone, edge) == NIGHT), None)
+    return next(
+        (edge for edge in _edges(found, zone, at) if part(found, zone, edge) == NIGHT), None
+    )
 
 
 def due_end(pulse_store: Any, zone: tzinfo, due_at: float, *, timed: bool) -> float:
@@ -168,7 +177,10 @@ def due_end(pulse_store: Any, zone: tzinfo, due_at: float, *, timed: bool) -> fl
     found = night(pulse_store)
     if found is not None and part(found, zone, noon) == NIGHT:
         # A night over noon started that morning: the day's own night is the next one.
-        noon = next((edge for edge in _edges(found, zone, noon) if part(found, zone, edge) != NIGHT), midnight)
+        noon = next(
+            (edge for edge in _edges(found, zone, noon) if part(found, zone, edge) != NIGHT),
+            midnight,
+        )
     starts = night_starts(pulse_store, zone, noon)
     return min(midnight, starts) if starts is not None else midnight
 
@@ -199,14 +211,26 @@ def _edges(names: Bounds, zone: tzinfo, now: float) -> list[float]:
     return sorted(edges)
 
 
-def next_allowed(names: Bounds, zone: tzinfo, now: float, *, when: str = ANY, closed: Collection[str] = (),
-                 night_on: bool = True) -> Optional[float]:
+def next_allowed(
+    names: Bounds,
+    zone: tzinfo,
+    now: float,
+    *,
+    when: str = ANY,
+    closed: Collection[str] = (),
+    night_on: bool = True,
+) -> float | None:
     """The first time from ``now`` on that a push may go: not in the night
     (while ``night_on``), not in a part of the day ``closed``, and when it's
     ``useful``. None when there's none within AHEAD_DAYS."""
+
     def allowed(at: float) -> bool:
         name = part(names, zone, at)
-        return not (night_on and name == NIGHT) and name not in closed and useful(when, names, zone, at)
+        return (
+            not (night_on and name == NIGHT)
+            and name not in closed
+            and useful(when, names, zone, at)
+        )
 
     if allowed(now):
         return now
@@ -220,14 +244,24 @@ class Timing:
     going now (NIGHT, "part:" and a part of the day closed for its kind,
     "when:" and when it's useful), or for NOW with ``cant_wait``, what it
     goes in spite of."""
+
     action: str
-    until: Optional[float] = None
+    until: float | None = None
     held_by: str = ""
     cant_wait: bool = False
 
 
-def timing(pulse_store: Any, zone: tzinfo, now: float, *, brief_at: float, closed: Collection[str] = (),
-           when: str = ANY, due_end: Optional[float] = None, urgent: bool = False) -> Timing:
+def timing(
+    pulse_store: Any,
+    zone: tzinfo,
+    now: float,
+    *,
+    brief_at: float,
+    closed: Collection[str] = (),
+    when: str = ANY,
+    due_end: float | None = None,
+    urgent: bool = False,
+) -> Timing:
     """When a push may go (``Timing``). ``brief_at``: the next morning
     brief; ``closed``: the parts of the day closed for its kind;
     ``due_end``: when it stops being of use, if it's due. Something urgent,
@@ -239,10 +273,19 @@ def timing(pulse_store: Any, zone: tzinfo, now: float, *, brief_at: float, close
     if target == now:
         return Timing(NOW)
     name = part(names, zone, now)
-    held_by = NIGHT if found is not None and name == NIGHT else f"part:{name}" if name in closed else f"when:{when}"
+    held_by = (
+        NIGHT
+        if found is not None and name == NIGHT
+        else f"part:{name}"
+        if name in closed
+        else f"when:{when}"
+    )
     # Nothing may go before a night ends: the brief brings it, if it comes soon after.
-    if target is None or (found is not None and part(names, zone, target - 60) == NIGHT
-                          and brief_at <= target + BRIEF_NEAR_S):
+    if target is None or (
+        found is not None
+        and part(names, zone, target - 60) == NIGHT
+        and brief_at <= target + BRIEF_NEAR_S
+    ):
         action, comes = BRIEF, brief_at
     else:
         action, comes = HOLD, target
@@ -251,8 +294,15 @@ def timing(pulse_store: Any, zone: tzinfo, now: float, *, brief_at: float, close
     return Timing(action, until=target if action == HOLD else None, held_by=held_by)
 
 
-def push_cap(pulse_store: Any, zone: tzinfo, now: float, *, brief_at: float, closed: Collection[str] = (),
-             due_end: Optional[float] = None) -> str:
+def push_cap(
+    pulse_store: Any,
+    zone: tzinfo,
+    now: float,
+    *,
+    brief_at: float,
+    closed: Collection[str] = (),
+    due_end: float | None = None,
+) -> str:
     """The loudest a report's pick may come up now, its time being the
     user's pick: "push" when a push may go now (or it can't wait), "brief"
     at night (held for the morning brief), else "screen" (a part of the day
@@ -263,7 +313,7 @@ def push_cap(pulse_store: Any, zone: tzinfo, now: float, *, brief_at: float, clo
     return "brief" if part_of(pulse_store, zone, now) == NIGHT else "screen"
 
 
-def busy(home: Optional[Path], now: float) -> Optional[tuple[str, Optional[float]]]:
+def busy(home: Path | None, now: float) -> tuple[str, float | None] | None:
     """What the phone says keeps the user busy now, and until when if
     that's known: (EVENT, when the events on now end), (DRIVING, None) or
     (FOCUS, None). None when nothing does, or nothing is shared."""
@@ -271,7 +321,7 @@ def busy(home: Optional[Path], now: float) -> Optional[tuple[str, Optional[float
         return None
     try:
         from ...phone_store import store_for as phone_store_for  # ty: ignore[import-not-found]
-    except Exception:  # noqa: BLE001 — no phone store in this build
+    except Exception:
         return None
     phone = phone_store_for(home)[0]
     if not phone.exists():
@@ -289,18 +339,31 @@ def busy(home: Optional[Path], now: float) -> Optional[tuple[str, Optional[float
                 state = phone.phone_status(db, device["id"])
                 status, focus = state["status"], state["focus"]
                 status_at = state["status_at"]
-                if isinstance(status, dict) and isinstance(status_at, (int, float)) \
-                        and not isinstance(status_at, bool) and 0 <= now - status_at <= DRIVING_FRESH_S and (
-                        status.get("carplay") is True or (status.get("activity") == "automotive"
-                                                          and status.get("activity_confidence") != "low")):
+                if (
+                    isinstance(status, dict)
+                    and isinstance(status_at, (int, float))
+                    and not isinstance(status_at, bool)
+                    and 0 <= now - status_at <= DRIVING_FRESH_S
+                    and (
+                        status.get("carplay") is True
+                        or (
+                            status.get("activity") == "automotive"
+                            and status.get("activity_confidence") != "low"
+                        )
+                    )
+                ):
                     return DRIVING, None
                 # The phone sends its Focus as it turns on and as it ends (the
                 # filter runs with its defaults then), so the latest is current
                 # however old it is: a work or sleep Focus lasts for hours. An
                 # end that never came (the phone died or couldn't reach Hermes)
                 # holds each push BUSY_MAX_S at most, then it shows without one.
-                if isinstance(focus, dict) and focus.get("active") is True and focus.get("hold_calls") is True:
+                if (
+                    isinstance(focus, dict)
+                    and focus.get("active") is True
+                    and focus.get("hold_calls") is True
+                ):
                     return FOCUS, None
-    except Exception:  # noqa: BLE001 — unreadable: not busy, as before
+    except Exception:
         logger.debug("conduit_push: Pulse couldn't read the phone for busy", exc_info=True)
     return None

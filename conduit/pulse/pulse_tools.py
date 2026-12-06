@@ -34,24 +34,37 @@ class Entry:
 
 
 ALLOWED: dict[str, Entry] = {
-    "conduit_calendar": Entry("calendar", frozenset({"overview", "calendars", "events", "free_busy", "next",
-                                                     "reminders"}),
-                              "Reads the calendar and reminders the phone synced to this host: no network, no log. "
-                              "Not pending: it marks the phone's answers reported."),
-    "conduit_phone": Entry("phone", frozenset({"status", "alarms"}), "The same snapshot. Not pending."),
+    "conduit_calendar": Entry(
+        "calendar",
+        frozenset({"overview", "calendars", "events", "free_busy", "next", "reminders"}),
+        "Reads the calendar and reminders the phone synced to this host: no network, no log. "
+        "Not pending: it marks the phone's answers reported.",
+    ),
+    "conduit_phone": Entry(
+        "phone", frozenset({"status", "alarms"}), "The same snapshot. Not pending."
+    ),
     "conduit_contacts": Entry("contacts", frozenset({"people"}), "The same snapshot."),
-    "conduit_maps": Entry("maps", frozenset({"search", "lookup", "reverse_geocode", "directions", "travel_times"}),
-                          "Asks Apple Maps from this host or the phone, within Maps' own budgets: the query leaves "
-                          "the host, and each call goes in the location read log. \"me\" or a saved place only "
-                          "with Where you are on (Turn.where). Navigate is a write."),
-    "conduit_location": Entry("location", frozenset({"now", "places", "history", "distance_to"}),
-                              "Reads where the user is from what Conduit shared with this host, only with Where you "
-                              "are on (Turn.where): no network, and each read goes in the location read log. Not "
-                              "locate, which asks the phone, nor the rules, which change things."),
-    "web_search": Entry("web", frozenset(),
-                        "Sends the query to Hermes's search provider. Only on a follow-up about a promise or "
-                        "commitment, and never with a web address in it, so no search fetches a page with the "
-                        "user's data in its address."),
+    "conduit_maps": Entry(
+        "maps",
+        frozenset({"search", "lookup", "reverse_geocode", "directions", "travel_times"}),
+        "Asks Apple Maps from this host or the phone, within Maps' own budgets: the query leaves "
+        'the host, and each call goes in the location read log. "me" or a saved place only '
+        "with Where you are on (Turn.where). Navigate is a write.",
+    ),
+    "conduit_location": Entry(
+        "location",
+        frozenset({"now", "places", "history", "distance_to"}),
+        "Reads where the user is from what Conduit shared with this host, only with Where you "
+        "are on (Turn.where): no network, and each read goes in the location read log. Not "
+        "locate, which asks the phone, nor the rules, which change things.",
+    ),
+    "web_search": Entry(
+        "web",
+        frozenset(),
+        "Sends the query to Hermes's search provider. Only on a follow-up about a promise or "
+        "commitment, and never with a web address in it, so no search fetches a page with the "
+        "user's data in its address.",
+    ),
 }
 LABELS = tuple(entry.label for entry in ALLOWED.values())
 # Tool Search's bridge. Listing and describing tools changes nothing. Hermes
@@ -73,37 +86,51 @@ MAX_QUERY = 400
 # port, path or query, or an IP. With a scheme, a host written any other way
 # (one number, hex) is caught by the scheme; without one, nothing reads it as
 # an address.
-_ADDRESS = re.compile(r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}(?::\d{1,5}\b|[/?#])|\b\d{1,3}(?:\.\d{1,3}){3}\b",
-                      re.IGNORECASE)
+_ADDRESS = re.compile(
+    r"://|\bwww\.|\b[\w-]+\.[a-z]{2,}(?::\d{1,5}\b|[/?#])|\b\d{1,3}(?:\.\d{1,3}){3}\b",
+    re.IGNORECASE,
+)
 
 NO_TOOLS = "Pulse turns can't use tools."
-USES = ("conduit_calendar (overview, calendars, events, free_busy, next, reminders), conduit_phone (status, "
-        "alarms), conduit_contacts (people) and conduit_maps (search, lookup, reverse_geocode, directions, "
-        "travel_times, between places you name: never \"me\" or a saved place)")
+USES = (
+    "conduit_calendar (overview, calendars, events, free_busy, next, reminders), conduit_phone (status, "
+    "alarms), conduit_contacts (people) and conduit_maps (search, lookup, reverse_geocode, directions, "
+    'travel_times, between places you name: never "me" or a saved place)'
+)
 # With Where you are on.
-WHERE_USES = ("conduit_calendar (overview, calendars, events, free_busy, next, reminders), conduit_phone (status, "
-              "alarms), conduit_contacts (people), conduit_location (now, places, history, distance_to: where the "
-              "user is) and conduit_maps (search, lookup, reverse_geocode, directions, travel_times)")
+WHERE_USES = (
+    "conduit_calendar (overview, calendars, events, free_busy, next, reminders), conduit_phone (status, "
+    "alarms), conduit_contacts (people), conduit_location (now, places, history, distance_to: where the "
+    "user is) and conduit_maps (search, lookup, reverse_geocode, directions, travel_times)"
+)
 SEARCH_USE = ", and web_search (a few words: no web addresses, nothing private about the user)"
 # Appended to a report's, follow-up's, brief's or held pick's note while look_first is on.
-LOOK_NOTE = ("Before you answer you may look things up, at most {limit} times, to check what the message brings "
-             "up or add a detail to it: {uses}. Don't bring up anything new from what you find. If adding "
-             "something to the calendar or reminders would help, conduit_calendar's add_event or add_reminder "
-             "makes it a suggestion the user adds with one tap, at most {proposals} a turn: say you suggested it, "
-             "never that it's done. Every other tool is blocked.")
+LOOK_NOTE = (
+    "Before you answer you may look things up, at most {limit} times, to check what the message brings "
+    "up or add a detail to it: {uses}. Don't bring up anything new from what you find. If adding "
+    "something to the calendar or reminders would help, conduit_calendar's add_event or add_reminder "
+    "makes it a suggestion the user adds with one tap, at most {proposals} a turn: say you suggested it, "
+    "never that it's done. Every other tool is blocked."
+)
 NOT_ALLOWED = "Pulse turns can't use {what}. They may look things up with {uses}."
-WHERE_BLOCK = ("Pulse turns can't use where the user is: name the places (\"near\" and \"from\" default to "
-               "\"me\"), and not a saved place like home or work.")
-LOCATION_BLOCK = ("Pulse turns can't read where the user is: that needs Where you are on in Pulse's settings, and "
-                  "location shared in the background. Write the message without it.")
+WHERE_BLOCK = (
+    'Pulse turns can\'t use where the user is: name the places ("near" and "from" default to '
+    '"me"), and not a saved place like home or work.'
+)
+LOCATION_BLOCK = (
+    "Pulse turns can't read where the user is: that needs Where you are on in Pulse's settings, and "
+    "location shared in the background. Write the message without it."
+)
 SEARCH_BLOCK = "Pulse can search the web only on a follow-up about something said in a chat."
 ADDRESS_BLOCK = "A Pulse search can't have a web address in it: search with words."
 QUERY_BLOCK = "web_search needs a query of up to 400 characters."
 TURN_CAP_BLOCK = "That's the most look-ups a Pulse turn gets: write the message with what you have."
 DAILY_CAP_BLOCK = "Pulse has used today's {label} look-ups: write the message without it."
 BRIDGE_BLOCK = "Pulse turns call tools directly: call {tool} itself instead of through tool_call."
-ARGUMENTS_BLOCK = ("That tool_call's {where} is JSON text that couldn't be read ({error}), so nothing ran. "
-                   "Pass arguments as an object, not as a string, and check that every {{ and [ closes.")
+ARGUMENTS_BLOCK = (
+    "That tool_call's {where} is JSON text that couldn't be read ({error}), so nothing ran. "
+    "Pass arguments as an object, not as a string, and check that every {{ and [ closes."
+)
 
 
 @dataclass(frozen=True)
@@ -112,6 +139,7 @@ class Turn:
     the item a follow-up is about, the look-ups it has made, today's
     look-ups by label, and whether it may read where the user is
     (pulse_places.reads: Where you are on, and sharing in the background)."""
+
     kind: str
     item_kind: str = ""
     calls: int = 0
@@ -129,6 +157,7 @@ class Verdict:
     an allowed call makes, one per call (several through tool_call), none
     for listing tools. ``propose``: a calendar add, which never runs and is
     kept as a suggestion instead (pulse_proposals)."""
+
     allowed: bool
     message: str = ""
     labels: tuple[str, ...] = ()
@@ -145,8 +174,9 @@ def look_note(turn: Turn) -> str:
     return LOOK_NOTE.format(limit=MAX_PER_TURN, uses=uses(turn), proposals=MAX_PROPOSALS)
 
 
-def check(tool_name: Any, args: Any, turn: Turn,
-          uses_where: Optional[Callable[[dict], bool]] = None) -> Verdict:
+def check(
+    tool_name: Any, args: Any, turn: Turn, uses_where: Optional[Callable[[dict], bool]] = None
+) -> Verdict:
     """Whether a Pulse turn may make this call. ``uses_where(args)``: whether
     a Maps call needs where the user is ("me" or a saved place); Maps' own
     reading of its places by default."""
@@ -160,7 +190,9 @@ def check(tool_name: Any, args: Any, turn: Turn,
     return _one(name, args if isinstance(args, dict) else {}, turn, uses_where)
 
 
-def _one(name: str, args: dict, turn: Turn, uses_where: Optional[Callable[[dict], bool]]) -> Verdict:
+def _one(
+    name: str, args: dict, turn: Turn, uses_where: Optional[Callable[[dict], bool]]
+) -> Verdict:
     entry = ALLOWED.get(name)
     action = args.get("action") if isinstance(args.get("action"), str) else ""
     if name == "conduit_calendar" and action in ADDS:
@@ -170,8 +202,12 @@ def _one(name: str, args: dict, turn: Turn, uses_where: Optional[Callable[[dict]
             return Verdict(False, SEARCH_BLOCK)
         return Verdict(False, NOT_ALLOWED.format(what=name or "that tool", uses=uses(turn)))
     if entry.actions and action not in entry.actions:
-        return Verdict(False, NOT_ALLOWED.format(what=f"{name} {action}" if action else f"{name} without an action",
-                                                 uses=uses(turn)))
+        return Verdict(
+            False,
+            NOT_ALLOWED.format(
+                what=f"{name} {action}" if action else f"{name} without an action", uses=uses(turn)
+            ),
+        )
     # Only for what Where you are would allow: the rest it never would.
     if name == "conduit_location" and not turn.where:
         return Verdict(False, LOCATION_BLOCK)
@@ -219,8 +255,12 @@ def _bridged(args: Any, turn: Turn, uses_where: Optional[Callable[[dict], bool]]
     for name, arguments in calls:
         if name == BRIDGE_CALL or name in BRIDGE_READS:
             return Verdict(False, BRIDGE_BLOCK.format(tool=name))
-        verdict = _one(name, arguments, Turn(turn.kind, turn.item_kind, turn.calls + len(labels), today, turn.where),
-                       uses_where)
+        verdict = _one(
+            name,
+            arguments,
+            Turn(turn.kind, turn.item_kind, turn.calls + len(labels), today, turn.where),
+            uses_where,
+        )
         if not verdict.allowed:
             if verdict.propose:
                 return Verdict(False, BRIDGE_BLOCK.format(tool=name))
@@ -297,8 +337,11 @@ def unreadable_arguments(args: Any) -> tuple[str, str] | None:
                 return None
         if isinstance(calls, dict):
             calls = [calls]
-        entries = [(f"calls[{place}].arguments", entry) for place, entry in enumerate(calls)] \
-            if isinstance(calls, list) else []
+        entries = (
+            [(f"calls[{place}].arguments", entry) for place, entry in enumerate(calls)]
+            if isinstance(calls, list)
+            else []
+        )
     else:
         entries = [("arguments", args)]
     for where, entry in entries:
@@ -327,7 +370,9 @@ def maps_uses_where(args: dict) -> bool:
         location_store = maps_tool._store()
         view = location_store.snapshot() or {"places": {}, "sharing": {}}
         try:
-            request = maps_tool._request(str(args.get("action") or ""), args, view, location_store.clock())
+            request = maps_tool._request(
+                str(args.get("action") or ""), args, view, location_store.clock()
+            )
         except maps_tool._Refused as refused:
             return refused.answer.get("error") in ("paused", "private")
         return maps_tool._uses_me(request) or maps_tool._uses_saved(request)
