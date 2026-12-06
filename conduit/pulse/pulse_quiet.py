@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, tzinfo
-from typing import Any, Optional
+from typing import Any
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 # A quiet spell is set at most this far ahead.
@@ -49,7 +49,7 @@ def days(pulse_store: Any) -> list[int]:
     )
 
 
-def seconds(value: Any) -> Optional[float]:
+def seconds(value: Any) -> float | None:
     """``value`` as epoch seconds, or None: not a number, or out of range."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
@@ -60,7 +60,7 @@ def seconds(value: Any) -> Optional[float]:
     return at if math.isfinite(at) else None
 
 
-def until(pulse_store: Any) -> Optional[float]:
+def until(pulse_store: Any) -> float | None:
     """When the quiet spell set ends, if one is."""
     return seconds(pulse_store.get("quiet_until"))
 
@@ -76,7 +76,7 @@ def why(pulse_store: Any, zone: tzinfo, now: float) -> str:
     return ""
 
 
-def ends_at(pulse_store: Any, zone: tzinfo, now: float) -> Optional[float]:
+def ends_at(pulse_store: Any, zone: tzinfo, now: float) -> float | None:
     """When the quiet ends: the spell's end, then the start of the first
     day that isn't a quiet day. None when it isn't quiet, or when every day
     is."""
@@ -85,6 +85,8 @@ def ends_at(pulse_store: Any, zone: tzinfo, now: float) -> Optional[float]:
         return None
     quiet_days = set(days(pulse_store))
     at = until(pulse_store) if reason == UNTIL else now
+    if at is None:
+        return None
     for _ in range(len(DAYS) + 1):
         if datetime.fromtimestamp(at, zone).weekday() not in quiet_days:
             return at
@@ -100,7 +102,7 @@ def next_midnight(zone: tzinfo, now: float) -> float:
     ).timestamp()
 
 
-def day_start(zone: tzinfo, text: Any) -> Optional[float]:
+def day_start(zone: tzinfo, text: Any) -> float | None:
     """The start of the day ``text`` names (YYYY-MM-DD), local; None for
     anything else."""
     try:

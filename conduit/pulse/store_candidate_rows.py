@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, cast
 
 
 def same_text(text: str) -> str:
@@ -119,11 +119,14 @@ def _insert_candidates(
 ) -> list[int]:
     return [
         int(
-            conn.execute(
-                f"INSERT INTO candidates(run_id, created_at, {', '.join(row)}) "
-                f"VALUES(?, ?, {', '.join('?' * len(row))})",
-                (run_id, now, *row.values()),
-            ).lastrowid
+            cast(
+                int,
+                conn.execute(
+                    f"INSERT INTO candidates(run_id, created_at, {', '.join(row)}) "
+                    f"VALUES(?, ?, {', '.join('?' * len(row))})",
+                    (run_id, now, *row.values()),
+                ).lastrowid,
+            )
         )
         for row in rows
     ]

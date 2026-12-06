@@ -11,8 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +176,7 @@ def look_note(turn: Turn) -> str:
 
 
 def check(
-    tool_name: Any, args: Any, turn: Turn, uses_where: Optional[Callable[[dict], bool]] = None
+    tool_name: Any, args: Any, turn: Turn, uses_where: Callable[[dict], bool] | None = None
 ) -> Verdict:
     """Whether a Pulse turn may make this call. ``uses_where(args)``: whether
     a Maps call needs where the user is ("me" or a saved place); Maps' own
@@ -190,9 +191,7 @@ def check(
     return _one(name, args if isinstance(args, dict) else {}, turn, uses_where)
 
 
-def _one(
-    name: str, args: dict, turn: Turn, uses_where: Optional[Callable[[dict], bool]]
-) -> Verdict:
+def _one(name: str, args: dict, turn: Turn, uses_where: Callable[[dict], bool] | None) -> Verdict:
     entry = ALLOWED.get(name)
     action = args.get("action") if isinstance(args.get("action"), str) else ""
     if name == "conduit_calendar" and action in ADDS:
@@ -239,7 +238,7 @@ def _texts(value: Any) -> list[str]:
     return []
 
 
-def _bridged(args: Any, turn: Turn, uses_where: Optional[Callable[[dict], bool]]) -> Verdict:
+def _bridged(args: Any, turn: Turn, uses_where: Callable[[dict], bool] | None) -> Verdict:
     """A tool_call Hermes couldn't unwrap: every call in it must be allowed,
     and all of them count. One whose arguments are text that won't parse
     gets the parser's words, as Hermes would answer it, rather than a
@@ -376,6 +375,6 @@ def maps_uses_where(args: dict) -> bool:
         except maps_tool._Refused as refused:
             return refused.answer.get("error") in ("paused", "private")
         return maps_tool._uses_me(request) or maps_tool._uses_saved(request)
-    except Exception:  # noqa: BLE001 — unreadable: held to the rule
+    except Exception:
         logger.debug("conduit_push: Pulse couldn't read Maps' places", exc_info=True)
         return True
