@@ -30,10 +30,12 @@ from conftest import COPY_IGNORE, PLUGIN, ROOT, _hermes_bin
 
 PROBE = r"""
 import json, sys, types
+from importlib import import_module
 from hermes_cli import plugins as manager
 manager.discover_plugins()
-delivery = next(module for name, module in sys.modules.items() if name.endswith("conduit_push.pulse_delivery"))
-pulse_store = next(module for name, module in sys.modules.items() if name.endswith("conduit_push.pulse_store"))
+package = next(name for name in sys.modules if name == "conduit_push" or name.endswith(".conduit_push"))
+delivery = import_module(".pulse_delivery", package)
+pulse_store = import_module(".pulse_store", package)
 from hermes_constants import get_hermes_home
 from pathlib import Path
 store = pulse_store.PulseStore(Path(get_hermes_home()) / pulse_store.DB_NAME)
