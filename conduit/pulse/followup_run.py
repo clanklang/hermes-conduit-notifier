@@ -11,9 +11,6 @@ from . import pulse_learning as learning
 from . import pulse_picks
 from . import pulse_report as report
 from . import pulse_store as store
-from .followup_acts import (
-    check_acts,
-)
 from .followup_context import (
     COMMITMENT,
     WATCH,
@@ -26,7 +23,6 @@ from .followup_discovery import (
 from .followup_send import (
     mute,
 )
-from .pulse_followup import Llm
 
 
 def check_all_now(pulse_store: store.PulseStore, now: float) -> None:
@@ -145,7 +141,7 @@ def schedule(pulse_store: store.PulseStore, now: float) -> None:
 def run(
     pulse_store: store.PulseStore,
     home: Path,
-    llm: Llm,
+    llm: _runtime.Llm,
     *,
     zone: tzinfo,
     now: float,
@@ -159,7 +155,7 @@ def run(
     items' checks (``moment_due``'s), and no Do it reads."""
     done = {} if done is None else done
     if only is None:
-        check_acts(
+        _runtime.check_acts(
             pulse_store,
             home,
             llm,
