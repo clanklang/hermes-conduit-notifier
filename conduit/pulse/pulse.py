@@ -43,7 +43,6 @@ import logging
 import os
 import secrets
 import socket
-import sqlite3
 import sys
 import threading
 import time
@@ -55,29 +54,52 @@ from typing import Any, Callable, Optional, Sequence
 
 from hermes_constants import get_hermes_home
 
-from ... import compaction_skip, stamps  # ty: ignore[import-not-found]
-from . import pulse_delivery as delivery
 from . import pulse_ahead as ahead
 from . import pulse_brief as brief
 from . import pulse_candidates as candidates
 from . import pulse_claims as claims
+from . import pulse_delivery as delivery
 from . import pulse_followup as followup
 from . import pulse_hermes as hermes
 from . import pulse_host as host
-from . import pulse_hours as hours
 from . import pulse_learning as learning
-from . import pulse_ledger as ledger
 from . import pulse_memory as memory
-from . import pulse_places as places
 from . import pulse_picks
+from . import pulse_places as places
 from . import pulse_prefs as prefs
 from . import pulse_proposals as proposals
-from . import pulse_push as push
 from . import pulse_quiet as quiet
 from . import pulse_report as report
 from . import pulse_spots as spots
 from . import pulse_store as store
 from . import pulse_tools as tools
+from .delivery_cards import _brief_look as _brief_look
+from .delivery_cards import _mark_turn_card as _mark_turn_card
+from .delivery_cards import _turn_cards as _turn_cards
+from .push_payload import _push_how as _push_how
+from .push_payload import _pushed_picks as _pushed_picks
+from .push_payload import _report_lines as _report_lines
+from .push_payload import _run_closes as _run_closes
+from .push_payload import _run_picks as _run_picks
+from .push_payload import _unread_copy as _unread_copy
+from .push_payload import push_copy as push_copy
+from .push_payload import pushes as pushes
+from .turn_hooks import _held_home_turn as _held_home_turn
+from .turn_hooks import _in_flight_here as _in_flight_here
+from .turn_hooks import _note_started as _note_started
+from .turn_hooks import _tool_turn as _tool_turn
+from .turn_hooks import _turn_attempt as _turn_attempt
+from .turn_hooks import _utc_day as _utc_day
+from .turn_hooks import home_chat_busy as home_chat_busy
+from .turn_hooks import is_pulse_turn as is_pulse_turn
+from .turn_hooks import looks_first as looks_first
+from .turn_hooks import looks_today as looks_today
+from .turn_hooks import note_started as note_started
+from .turn_hooks import post_tool_call as post_tool_call
+from .turn_hooks import pre_llm_call as pre_llm_call
+from .turn_hooks import pre_tool_call as pre_tool_call
+from .turn_hooks import turn_ended as turn_ended
+from .turn_hooks import turn_note as turn_note
 
 logger = logging.getLogger(__name__)
 
@@ -293,134 +315,26 @@ def open_store(home: Optional[Path] = None) -> store.PulseStore:
 
 # Hooks ----------------------------------------------------------------------
 
-def pre_llm_call(session_id: str, turn_id: Any, user_message: Any) -> Optional[str]:
-    """The hidden note for a Pulse turn, or None for any other turn. The
-    tag must be one this profile's store sent, so a user typing something
-    that looks like one gets nothing."""
-    _note_started(session_id, turn_id)
-    if not isinstance(user_message, str) or "Pulse" not in user_message:
-        return None
-    home = get_hermes_home()
-    if not (Path(home) / store.DB_NAME).exists():
-        return None
-    pulse_store = open_store(home)
-    for row in pulse_store.in_flight():
-        # The whole injected text, not just its tag: a user quoting a tag
-        # doesn't make their turn Pulse's (that would only take their tools).
-        if row["text"] in user_message:
-            _mark_turn(session_id, turn_id, row["tag"])
-            if row["state"] != store.RUNNING:
-                pulse_store.update_attempt(row["attempt_id"], state=store.RUNNING,
-                                           turn_id=turn_id if isinstance(turn_id, str) else "")
-            return turn_note(pulse_store, row)
-    return None
 
 
-def turn_note(pulse_store: store.PulseStore, row: dict) -> str:
-    """The hidden note for a Pulse attempt's turn: with look_first on, a
-    report, follow-up, brief or held pick may look things up first
-    (pulse_tools)."""
-    kind = row["kind"]
-    if kind not in (REPORT, FOLLOWUP, BRIEF, MOMENT):
-        return PROBE_NOTE
-    if not looks_first(pulse_store):
-        return {REPORT: report.REPORT_NOTE, FOLLOWUP: followup.NOTE, BRIEF: brief.NOTE, MOMENT: places.PICK_NOTE}[kind]
-    note = {REPORT: report.REPORT_LOOK_NOTE, FOLLOWUP: followup.LOOK_NOTE, BRIEF: brief.LOOK_NOTE,
-            MOMENT: places.PICK_LOOK_NOTE}[kind]
-    return f"{note} {tools.look_note(_tool_turn(pulse_store, row))}"
 
 
-def looks_first(pulse_store: store.PulseStore) -> bool:
-    """Whether Pulse's turns may look things up first (`pulse look on|off`,
-    PUT /pulse's "look_first"): on unless set to False."""
-    return pulse_store.get(store.LOOK_SETTING) is not False
 
 
-def _tool_turn(pulse_store: store.PulseStore, row: dict, calls: int = 0,
-               today: Optional[dict[str, int]] = None) -> tools.Turn:
-    """What pulse_tools needs to know about an attempt's turn: its kind, for
-    a follow-up the kind of its item, and whether it may read where the
-    user is (pulse_places.reads)."""
-    item_kind = ""
-    if row["kind"] == FOLLOWUP:
-        _, _, number = str(row["item_id"] or "").rpartition("-f")
-        item = pulse_store.item(int(number)) if number.isdigit() else None
-        item_kind = item["kind"] if item else ""
-    return tools.Turn(row["kind"], item_kind, calls, today or {},
-                      places.reads(pulse_store, time.time(), get_hermes_home()))
 
 
-def is_pulse_turn(session_id: str, turn_id: Any) -> bool:
-    if not isinstance(turn_id, str) or not turn_id:
-        return False
-    with _turns_lock:
-        return (session_id, turn_id) in _turns
 
 
-def _turn_attempt(session_id: str, turn_id: Any) -> Optional[dict]:
-    """The attempt a Pulse turn is (None when it isn't one, or its store
-    can't be read)."""
-    if not is_pulse_turn(session_id, turn_id):
-        return None
-    with _turns_lock:
-        tag = _turns.get((session_id, turn_id))
-    try:
-        return open_store().attempt_by_tag(tag) if tag else None
-    except Exception:  # noqa: BLE001 — an unreadable store keeps the turn quiet, never breaks the hook
-        logger.debug("conduit_push: Pulse couldn't read the turn's attempt", exc_info=True)
-        return None
 
 
-def _run_picks(pulse_store: store.PulseStore, attempt: dict) -> Optional[list[dict]]:
-    """The picks of the candidate list a report attempt says, in order; None
-    for a report the turn picked itself (no list behind it)."""
-    rows = pulse_store.run_candidates(str(attempt["item_id"])) if attempt["item_id"] else []
-    return candidates.picks(rows) if rows else None
 
 
-def _run_closes(pulse_store: store.PulseStore, attempt: dict, now: float) -> list[int]:
-    """The open cards any pick of a report attempt's list closes, whether
-    that pick came up or not: decide let a new pick about the same subject
-    through on it (pulse_candidates.decide), so the close is applied too."""
-    rows = pulse_store.run_candidates(str(attempt["item_id"])) if attempt["item_id"] else []
-    return pulse_picks.closed_in(pulse_store, [(pulse_picks.loads(row.get("pick")), str(row.get("subject") or ""))
-                                               for row in rows], now)
 
 
-def _pushed_picks(attempt: dict) -> Optional[list[dict]]:
-    """A report turn's picks that came up as a push (pulse_candidates.levels;
-    one journaled before levels were counts as one, as every item rode its
-    report's push then); None for a report with no candidate list behind
-    it. Raises when Pulse's store can't be read."""
-    picked = _run_picks(open_store(), attempt)
-    if picked is None:
-        return None
-    return [pick for pick, level in zip(picked, candidates.levels(picked)) if level in ("push", "")]
 
 
-def _report_lines(picks: Optional[list[dict]]) -> list[tuple[str, str, Optional[int]]]:
-    """The pushed picks as lines; none for a report with no candidate list
-    behind it (its words aren't read back)."""
-    return candidates.lines(picks) if picks else []
 
 
-def pushes(session_id: str, turn_id: Any, response: Any = None) -> bool:
-    """Whether a Pulse turn's reply goes to the phone like any reply: a
-    follow-up, the morning brief or a pick held for a place does (it's news
-    for the user), and so does a report with something that came up as a
-    push (``_pushed_picks``: a report whose picks all came up quieter lands
-    as cards only); a probe doesn't."""
-    if compaction_skip.notice(response):
-        return False  # Hermes' status line: compaction ended the turn before the model ran
-    attempt = _turn_attempt(session_id, turn_id)
-    kind = attempt["kind"] if attempt else ""
-    if kind == REPORT:
-        try:
-            return bool(_pushed_picks(attempt))
-        except Exception:  # noqa: BLE001 — push_copy then says only that Pulse has something
-            logger.debug("conduit_push: Pulse couldn't read the report's picks", exc_info=True)
-            return True
-    return kind in (FOLLOWUP, BRIEF, MOMENT)
 
 
 # What Conduit titles a Pulse push (its `title_label`), and the English
@@ -429,142 +343,16 @@ PUSH_TITLES = {FOLLOWUP: ("pulse.followup", "Pulse · Follow-up"), BRIEF: ("puls
                MOMENT: ("pulse.noticed", "Pulse noticed something")}
 
 
-def push_copy(session_id: str, turn_id: Any, response: Any) -> dict[str, Any]:
-    """What a Pulse turn's push says, as push_event takes it: titled by
-    what it is, not by Pulse's hidden chat. A report's body is its items
-    that came up as a push (``_pushed_picks``), one after another, without
-    the numbers, kinds and remembered-item refs that are for the cards, and
-    ``count`` says how many there are (two or more). Then how it goes
-    (``_push_how``): its "level", and a private one's "private" and body.
-    When a Pulse turn's attempt or a report's picks can't be read here
-    (``pushes`` read them a moment before), it fails closed as ``_push_how``
-    does: it says only that Pulse has something, with no level."""
-    attempt = _turn_attempt(session_id, turn_id)
-    kind = attempt["kind"] if attempt else ""
-    response = response if isinstance(response, str) else ""
-    try:
-        picks = _pushed_picks(attempt) if kind == REPORT else None
-    except Exception:  # noqa: BLE001 — never breaks the hook
-        logger.debug("conduit_push: Pulse couldn't read the report's picks", exc_info=True)
-        return _unread_copy()  # a pick may be private where the reply's words don't say so
-    lines = _report_lines(picks) if kind == REPORT else []
-    if lines:
-        copy = {"title_label": "pulse.noticed", "title": "Pulse noticed something",
-                "body": " · ".join(" ".join(text.split()) for _, text, _ in lines)}
-        if len(lines) > 1:  # one thing is "something", with no count
-            copy.update(title=f"Pulse noticed {len(lines)} things", count=len(lines))
-    else:
-        label, title = PUSH_TITLES.get(kind, ("response.ready", "Pulse"))
-        copy = {"title_label": label, "title": title,
-                "body": brief.summary_line(response) if kind == BRIEF else response}
-    if attempt:
-        return {**copy, **_push_how(attempt, copy["body"], picks or [])}
-    if is_pulse_turn(session_id, turn_id):  # what it is can't be read, so its words stay home
-        return _unread_copy()
-    return copy
 
 
-def _unread_copy() -> dict[str, Any]:
-    """A Pulse push whose turn or picks can't be read: only that Pulse has
-    something, with no level."""
-    return {"title_label": "pulse.noticed", "title": "Pulse noticed something",
-            "private": True, "body": push.PRIVATE_BODY}
 
 
-def _push_how(attempt: dict, body: str, picks: list[dict]) -> dict[str, Any]:
-    """How a Pulse turn's push goes (pulse_push): its "level" (a place's
-    moment, a follow-up that can't wait, a report's quiet picks, and whether
-    the phone says the user is busy), and, with Hide private reminders on,
-    for a private one (its words, its item, its picks or its held card),
-    "private" and the private body in place of its words. When Pulse's store
-    can't be read it fails closed, with no level: a follow-up's or a
-    moment's push, or one with a pick on a remembered item or a date, is
-    private, as are private words, and Hide private reminders counts as on."""
-    try:
-        pulse_store = open_store()
-        home = Path(get_hermes_home())
-        now = time.time()
-        timing: dict[str, Any] = {}
-        item = card = None
-        if attempt["kind"] == FOLLOWUP:
-            _, _, number = str(attempt["item_id"] or "").rpartition("-f")
-            item = pulse_store.item(int(number)) if number.isdigit() else None
-            row = pulse_store.followup(item["id"]) if item else None
-            timing = followup.followup_timing(row) if row else {}
-        elif attempt["kind"] == MOMENT:
-            card = places.attempt_card(pulse_store, str(attempt["item_id"] or ""))
-        level = push.level(pulse_store, moment=attempt["kind"] == MOMENT or bool(timing.get("moment")),
-                           cant_wait=timing.get("urgent") is True or timing.get("cant_wait") is True,
-                           quiet=attempt["kind"] == REPORT and push.quiet_picks(picks),
-                           busy=hours.busy(home, now), zone=report_zone(pulse_store, home, now), now=now)
-        private = (push.private_words(body) or push.private_item(item)
-                   or any(push.private_row(pulse_store, pick) for pick in picks)
-                   or (card is not None and (places.held(card).get("private") is True
-                                             or push.private_words(card["news"]) or push.private_words(card["title"]))))
-        hide = push.hides_private(pulse_store)
-    except Exception:  # noqa: BLE001 — never breaks the hook: the push goes at the default level
-        logger.debug("conduit_push: Pulse couldn't tell how its push goes", exc_info=True)
-        # What the push rests on can't be read, so its words stay home.
-        level, hide = "", True
-        private = (attempt["kind"] in (FOLLOWUP, MOMENT) or push.private_words(body)
-                   or any(push.private_row(None, pick) for pick in picks))
-    how = {"level": level} if level else {}
-    return {**how, "private": True, "body": push.PRIVATE_BODY} if private and hide else how
 
 
-def pre_tool_call(session_id: str, turn_id: Any, tool_name: Any = None,
-                  args: Any = None) -> Optional[dict[str, str]]:
-    """Default deny on Pulse turns (proactivity.md 7.6): a Pulse turn may make
-    the look-ups pulse_tools allows, with look_first on, and nothing else. A
-    turn in the home chat while a Pulse attempt is in flight there is held to
-    Pulse's rules even when it wasn't recognised (the note hook failed, Hermes
-    gave no turn id), with no tools at all. Never returns Hermes's "approve",
-    so YOLO or an "always" rule can't widen it. Raises when it can't decide
-    for a Pulse turn: Hermes then blocks the call."""
-    if not is_pulse_turn(session_id, turn_id):
-        return {"action": "block", "message": HELD_MESSAGE} if _held_home_turn(session_id, turn_id) else None
-    attempt = _turn_attempt(session_id, turn_id)
-    if attempt is None:
-        return {"action": "block", "message": BLOCK_MESSAGE}
-    pulse_store = open_store()
-    if not looks_first(pulse_store):
-        return {"action": "block", "message": BLOCK_MESSAGE}
-    key = (session_id, turn_id)
-    with _looks_lock:  # parallel calls in one turn count one at a time
-        now = time.time()  # one day for what's read and what's written back
-        today = looks_today(pulse_store, now)
-        verdict = tools.check(tool_name, args, _tool_turn(pulse_store, attempt, _looks.get(key, 0), today))
-        if verdict.allowed and verdict.labels:
-            _looks[key] = _looks.get(key, 0) + len(verdict.labels)
-            while len(_looks) > MAX_TURNS:
-                _looks.pop(next(iter(_looks)))
-            for label in verdict.labels:
-                today[label] = today.get(label, 0) + 1
-            pulse_store.set(LOOK_COUNTS, {"day": _utc_day(now), "counts": today})
-            pulse_store.note_looked(attempt["attempt_id"], verdict.labels)
-    if verdict.propose:
-        # A calendar add never runs: it's kept as a suggestion with an Add
-        # button. Not a look-up, so outside the lock: its caps are counted
-        # where it's kept.
-        return {"action": "block", "message": proposals.propose(
-            pulse_store, attempt, args, profile=proposals.profile_name(Path(get_hermes_home())), now=now)}
-    if not verdict.allowed:
-        return {"action": "block", "message": verdict.message}
-    return None
 
 
-def _utc_day(now: Optional[float] = None) -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
 
 
-def looks_today(pulse_store: store.PulseStore, now: Optional[float] = None) -> dict[str, int]:
-    """Today's look-ups by label (UTC days), for pulse_tools.DAILY and
-    `pulse look`."""
-    stored = pulse_store.get(LOOK_COUNTS)
-    if not isinstance(stored, dict) or stored.get("day") != _utc_day(now) or not isinstance(stored.get("counts"), dict):
-        return {}
-    return {label: count for label, count in stored["counts"].items()
-            if label in tools.LABELS and isinstance(count, int) and not isinstance(count, bool)}
 
 
 # Pulse stores whose last read found no attempt in flight, with their stamp
@@ -573,115 +361,18 @@ _nothing_in_flight: dict[str, tuple] = {}
 _nothing_in_flight_lock = threading.Lock()
 
 
-def _in_flight_here(session_id: str) -> Optional[list[float]]:
-    """When each Pulse attempt in flight in this chat (or what compression
-    made of it; every chat for an empty ``session_id``) was made: [] for
-    none, or no Pulse store; None when Pulse's store or Hermes's state.db
-    can't be read. An attempt whose turn Pulse saw end counts as done, and
-    so does one older than the loop lets an attempt run (delivery.STUCK_S),
-    which it counts failed: no process may be running the loop to say so.
-    Read without opening the store for writing, as this runs for every call
-    in every chat while Pulse has a store."""
-    global _known_home
-    home = get_hermes_home()
-    path = Path(home) / store.DB_NAME
-    if not path.exists():
-        return []
-    # Nothing in flight when the store was last read, and it hasn't changed
-    # since: still nothing (notifier issue 960). Starting an attempt writes it.
-    stamp = stamps.sqlite_store(path)
-    if stamp is not None and _nothing_in_flight.get(str(path)) == stamp:
-        return []
-    now = time.time()
-    try:
-        made: dict[str, float] = {}
-        attempts = store.in_flight_attempts(path)
-        if not attempts and stamp is not None:
-            with _nothing_in_flight_lock:
-                _nothing_in_flight[str(path)] = stamp
-                while len(_nothing_in_flight) > 64:
-                    _nothing_in_flight.pop(next(iter(_nothing_in_flight)))
-        for key, created_at, detail in attempts:
-            if key and detail != delivery.ENDED and now - created_at < delivery.STUCK_S:
-                made[key] = min(created_at, made.get(key, created_at))
-        chains = {key: hermes.chain_ids(Path(home), key) for key in made}
-    except Exception:  # noqa: BLE001 — unreadable: the callers hold the chats known to be Pulse's
-        logger.debug("conduit_push: Pulse couldn't tell whether a turn is in its chat", exc_info=True)
-        return None
-    if chains:
-        _known_home = set().union(*chains.values())
-    return [made[key] for key, chain in chains.items() if not session_id or session_id in chain]
 
 
-def _held_home_turn(session_id: str, turn_id: Any) -> bool:
-    """Whether a turn Pulse didn't recognise is held to Pulse's rules (7.6,
-    item 1): it's in a chat where a Pulse attempt is in flight
-    (``_in_flight_here``), and it didn't start before the attempt was made,
-    so it may be Pulse's own (the note hook failed, Hermes gave no turn id,
-    or the injected text didn't match). When Pulse's store or Hermes's
-    state.db can't be read, the chats last known to be home chats are held,
-    and every other chat is left alone."""
-    times = _in_flight_here(session_id)
-    if times is None:
-        return not session_id or session_id in _known_home
-    if not times:
-        return False
-    with _turns_lock:
-        started = _started.get((session_id, turn_id)) if isinstance(turn_id, str) else None
-    return started is None or started >= min(times)
 
 
-def home_chat_busy(session_id: str) -> bool:
-    """Whether a Pulse attempt is in flight in this chat (``_in_flight_here``):
-    the phone tools refuse changes asked for from it then, so nothing Pulse's
-    turn calls changes the phone, even past this hook (pulse_proposals). As
-    for a held turn, unreadable stores hold the chats known to be Pulse's."""
-    times = _in_flight_here(session_id)
-    if times is None:
-        return not session_id or session_id in _known_home
-    return bool(times)
 
 
-def note_started(session_id: str, turn_id: Any) -> None:
-    """When a turn of ``session_id`` started, for one whose note pre_llm_call
-    doesn't ask for (a fork of the chat, forks.py)."""
-    _note_started(session_id, turn_id)
 
 
-def _note_started(session_id: str, turn_id: Any) -> None:
-    if not isinstance(turn_id, str) or not turn_id:
-        return
-    with _turns_lock:
-        _started.setdefault((session_id, turn_id), time.time())
-        while len(_started) > MAX_STARTED:
-            _started.pop(next(iter(_started)))
 
 
-def turn_ended(session_id: str, turn_id: Any) -> None:
-    """A turn ended (every turn's end comes here): when it started is
-    forgotten, so a turn id Hermes uses again starts afresh. A Pulse turn's
-    end is noted on its attempt (a reply row should follow at once), and the
-    loop reconciles now instead of at its next tick."""
-    if isinstance(turn_id, str):
-        with _turns_lock:
-            _started.pop((session_id, turn_id), None)
-    if not is_pulse_turn(session_id, turn_id):
-        return
-    with _turns_lock:
-        tag = _turns.get((session_id, turn_id))
-    pulse_store = open_store() if tag else None
-    row = pulse_store.attempt_by_tag(tag) if pulse_store else None
-    if row is not None and row["state"] in store.IN_FLIGHT:
-        pulse_store.update_attempt(row["attempt_id"], detail=delivery.ENDED)
-    _wake.set()
 
 
-def post_tool_call(**kwargs: Any) -> None:
-    """The outcome ledger's row for one tool call, in any session, while
-    Pulse is on (pulse_ledger)."""
-    ledger.record(get_hermes_home(), **{key: kwargs.get(key) for key in (
-        "tool_name", "args", "result", "session_id", "turn_id", "task_id", "tool_call_id", "status",
-        "error_type", "error_message")}, duration_ms=kwargs.get("duration_ms") or 0)
 
 
 def _mark_turn(session_id: str, turn_id: Any, tag: str) -> None:
@@ -858,95 +549,10 @@ TURN_CARDS_DONE = "turn_cards_done"
 TURN_CARDS_DONE_KEEP = 50
 
 
-def _turn_cards(pulse_store: store.PulseStore, home: Path, changed: list[dict], now: float) -> None:
-    """A report or brief that reached the Pulse chat goes on the Pulse screen
-    too: a report as one card per item, a brief as Hermes wrote it, linked
-    to its message in the chat. Those
-    delivered in the last few minutes are tried again, so a card a busy
-    state.db kept out still lands (a card is never added twice)."""
-    rows = {row["attempt_id"]: row for row in changed}
-    for kind in TURN_WHY:
-        for row in pulse_store.attempts_since(kind, now - TURN_CARD_RETRY_S - 86400):
-            if row["updated_at"] >= now - TURN_CARD_RETRY_S:
-                rows.setdefault(row["attempt_id"], row)
-    # An attempt whose card landed isn't looked up again: a compaction since
-    # would give its reply new ids, and a second card.
-    done = pulse_store.get(TURN_CARDS_DONE)
-    done = [str(attempt) for attempt in done] if isinstance(done, list) else []
-    rows = {attempt: row for attempt, row in rows.items() if row["state"] == store.DELIVERED
-            and row["kind"] in TURN_WHY and attempt not in done}
-    if not rows:
-        return
-    chat = home_chat(pulse_store, home)[0]
-    title = (chat.title if chat else "") or pulse_store.get("home_title") or "Pulse"
-    for attempt, row in rows.items():
-        # What the turn looked up first, on each of its cards for Why?.
-        looked = store.looked_labels(row.get("looked"))
-        try:
-            turn = hermes.find_turn(home, chat_id=row["session_key"], tag=row["tag"],
-                                    since=row["created_at"] - delivery.SINCE_SLACK_S)
-            picked = _run_picks(pulse_store, row) if turn is not None and row["kind"] == REPORT else None
-            if picked is not None:
-                # Made from the candidate list: its picks are its cards, whatever the reply says.
-                closing = _run_closes(pulse_store, row, now)
-                if picked or closing:
-                    learning.add_noticed_cards(
-                        pulse_store, turn=turn, lines=candidates.lines(picked), chat_id=row["session_key"],
-                        chat_title=title, shown=candidates.shown(picked),
-                        kinds=report.KINDS, item_chat_title=lambda item: followup.chat_title(home, item), now=now,
-                        attempt=str(attempt), marks=(TURN_CARDS_DONE, store.SPLIT_REPORTS),
-                        keep=TURN_CARDS_DONE_KEEP, links=[pick["id"] for pick in picked],
-                        found_in=candidates.found_in(picked), whys=candidates.whys(picked),
-                        levels=candidates.levels(picked), factors=candidates.factors(picked),
-                        attrs=candidates.card_attrs(picked), looked=looked,
-                        looks=candidates.looks(picked), subjects=candidates.subjects(picked), closing=closing)
-                else:
-                    _mark_turn_card(pulse_store, attempt)
-                continue
-            if row["kind"] == REPORT:
-                # A report with no candidate list behind it (one an older
-                # build sent): its words aren't read back into cards.
-                if turn is not None:
-                    _mark_turn_card(pulse_store, attempt)
-                continue
-            # A brief comes with a push.
-            if turn is not None and learning.empty_turn(row["kind"], turn.reply):
-                # Nothing brought up: no card, and no looking it up again.
-                _mark_turn_card(pulse_store, attempt)
-                continue
-            card = turn is not None and learning.add_turn_card(
-                pulse_store, kind=row["kind"], chat_id=row["session_key"], chat_title=title, turn=turn,
-                level_name="push" if row["kind"] == BRIEF else "screen", why=TURN_WHY[row["kind"]], now=now,
-                brief=str(row["item_id"] or "") if row["kind"] == BRIEF else "", looked=looked,
-                look=_brief_look(pulse_store, row, turn, now) if row["kind"] == BRIEF else None)
-            if card:
-                _mark_turn_card(pulse_store, attempt)
-        except (hermes.HermesUnreadable, sqlite3.Error):
-            logger.debug("conduit_push: Pulse: no card for %s yet", row["tag"], exc_info=True)
 
 
-def _brief_look(pulse_store: store.PulseStore, row: dict, turn: Any, now: float) -> Optional[dict]:
-    """A brief's parts for its card, the held cards it brought counted
-    (those still pending when it isn't settled yet)."""
-    item_id = str(row["item_id"] or "")
-    held = pulse_store.brought_by(item_id) if item_id else 0
-    pending = pulse_store.get(brief.PENDING)
-    if not held and isinstance(pending, dict) and pending.get("item_id") == item_id:
-        held = len(pending.get("ids") or [])
-    try:
-        look = brief.look(turn.reply or "", held)
-        pulse_picks.count(pulse_store, now, ["shape:brief"] + (["brief:no_lines"] if not any(
-            look["facts"]["counts"][key] for key in ("today", "open")) else []))
-        return look
-    except Exception:  # noqa: BLE001 — the card goes as Hermes wrote it
-        logger.debug("conduit_push: Pulse: brief look failed", exc_info=True)
-        return None
 
 
-def _mark_turn_card(pulse_store: store.PulseStore, attempt: Any) -> None:
-    """Notes that ``attempt``'s card is settled, appended in one write so a
-    second process's marks are never written over."""
-    pulse_store.add_cards([], attempt=str(attempt), marks=(TURN_CARDS_DONE,), keep=TURN_CARDS_DONE_KEEP)
 
 
 def turn_model(pulse_store: Any) -> Optional[dict[str, str]]:
