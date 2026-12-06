@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ... import stamps
+from ... import stamps  # ty: ignore[import-not-found]
 from . import pulse as _runtime
 from . import pulse_brief as brief
 from . import pulse_delivery as delivery
@@ -291,10 +291,11 @@ def turn_ended(session_id: str, turn_id: Any) -> None:
         return
     with _runtime._turns_lock:
         tag = _runtime._turns.get((session_id, turn_id))
-    pulse_store = _runtime.open_store() if tag else None
-    row = pulse_store.attempt_by_tag(tag) if pulse_store else None
-    if row is not None and row["state"] in store.IN_FLIGHT:
-        pulse_store.update_attempt(row["attempt_id"], detail=delivery.ENDED)
+    if tag:
+        pulse_store = _runtime.open_store()
+        row = pulse_store.attempt_by_tag(tag)
+        if row is not None and row["state"] in store.IN_FLIGHT:
+            pulse_store.update_attempt(row["attempt_id"], detail=delivery.ENDED)
     _runtime._wake.set()
 
 
