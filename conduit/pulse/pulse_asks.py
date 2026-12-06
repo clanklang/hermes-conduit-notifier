@@ -197,7 +197,7 @@ _NOTES = {
 def _asked_row(home: Path, chat_id: str) -> tuple[int, str]:
     """The user's newest line in the chat (its row id and words), which
     asked: (0, "") when it can't be read."""
-    from ... import pulse_hermes as hermes  # ty: ignore[import-not-found]
+    from . import pulse_hermes as hermes
 
     try:
         row = hermes.user_row_before(home, chat_id=chat_id, before_id=2 ** 62, max_chars=EVIDENCE_LIMIT)

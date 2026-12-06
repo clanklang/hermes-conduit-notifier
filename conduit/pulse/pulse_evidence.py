@@ -26,7 +26,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from ... import pulse_hermes as hermes  # ty: ignore[import-not-found]
+from . import pulse_hermes as hermes
 
 PROCESSES = "processes.json"
 # Rows read per lookup, newest first, each cut to PER_ROW characters.
