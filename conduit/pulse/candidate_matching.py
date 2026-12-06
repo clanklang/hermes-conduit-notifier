@@ -631,7 +631,7 @@ def reminders_raised(
     if not phone_refs:
         return {}, set()
     recent: dict[str, float] = {}
-    for card in pulse_store.ref_cards(sorted(refs)):
+    for card in pulse_store.ref_cards(sorted(phone_refs)):
         if card["created_at"] >= now - REMINDER_AGAIN_S:
             recent[card["ref"]] = max(recent.get(card["ref"], 0.0), card["created_at"])
     return recent, phone_refs & (set(kept) | away)
