@@ -13,9 +13,16 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any
+
+from .hermes_chat_details import chain_ids as chain_ids
+from .hermes_chat_details import chain_messages as chain_messages
+from .hermes_chat_details import chat_places as chat_places
+from .hermes_chat_details import chat_titles as chat_titles
+from .hermes_chat_details import worker_tasks as worker_tasks
 
 STATE_DB = "state.db"
 # Hermes writes this display kind on the assistant row of a turn that failed
@@ -37,12 +44,13 @@ class HomeChat:
 @dataclass(frozen=True)
 class TurnRows:
     """The tagged user row and what the turn wrote after it."""
+
     session_id: str
     reply: str  # the last non-empty assistant text after the user row
     failed: bool  # Hermes marked the turn failed
     closed: bool  # a later user row exists, so the turn is over
     prompt: str = ""  # the tagged user row's own text
-    reply_id: Optional[int] = None  # the reply's messages.id
+    reply_id: int | None = None  # the reply's messages.id
     # What Hermes' status line in place of a reply said happened, when
     # compaction ended the turn before the model ran (compaction_skip).
     skipped: str = ""
@@ -67,7 +75,9 @@ def _connect(home: Path) -> sqlite3.Connection:
 # after the pictures, and the stored row keeps it (Hermes #71998): flattened,
 # the text after the pictures' [screenshot] lines. Conduit's bubble drops it
 # the same way (MessageNormalizer.removingTurnContext), and so does Pulse.
-_MEMORY_CONTEXT = re.compile(r"<\s*memory-context\s*>[\s\S]*?(?:<\s*/\s*memory-context\s*>|\Z)", re.IGNORECASE)
+_MEMORY_CONTEXT = re.compile(
+    r"<\s*memory-context\s*>[\s\S]*?(?:<\s*/\s*memory-context\s*>|\Z)", re.IGNORECASE
+)
 # One line per picture the prompt held (agent/session_persistence.py _image_marker).
 _PICTURE_LINE = re.compile(r"[ \t]*\[screenshot(?: detail=(?:low|high|auto))?\][ \t]*")
 
@@ -75,11 +85,15 @@ _PICTURE_LINE = re.compile(r"[ \t]*\[screenshot(?: detail=(?:low|high|auto))?\][
 def typed(content: Any) -> Any:
     """A stored prompt as the user typed it, without the turn's context;
     anything but text as it is."""
-    if not isinstance(content, str) or ("[screenshot" not in content and "memory-context" not in content.lower()):
+    if not isinstance(content, str) or (
+        "[screenshot" not in content and "memory-context" not in content.lower()
+    ):
         return content
     lines = content.split("\n")
-    last = max((index for index, line in enumerate(lines) if _PICTURE_LINE.fullmatch(line)), default=None)
-    text = "\n".join(lines[:last + 1]) if last is not None else content
+    last = max(
+        (index for index, line in enumerate(lines) if _PICTURE_LINE.fullmatch(line)), default=None
+    )
+    text = "\n".join(lines[: last + 1]) if last is not None else content
     text = _MEMORY_CONTEXT.sub("", text)
     return content if text == content else text.strip()
 
@@ -91,8 +105,10 @@ def typed(content: Any) -> Any:
 # LCM_SUMMARY_HEADER, the same shape), which a compaction carries forward as
 # a fresh row; a row it merged with keeps its own copy. Read as the user
 # writing, an 88,000-character summary of old arcs passed for today's chat.
-_SUMMARY_HEADS = tuple(f"[[]{label} Summary (d[0-9]*, node [0-9]*)]*"
-                       for label in ("Recent", "Session Arc", "Durable", "Depth-[0-9]*"))
+_SUMMARY_HEADS = tuple(
+    f"[[]{label} Summary (d[0-9]*, node [0-9]*)]*"
+    for label in ("Recent", "Session Arc", "Durable", "Depth-[0-9]*")
+)
 _HERMES_SUMMARY_HEADS = ("[[]CONTEXT COMPACTION*", "[[]CONTEXT SUMMARY]:*")
 _SUMMARY_END = "END OF CONTEXT SUMMARY"
 
@@ -105,7 +121,7 @@ def _not_summary(alias: str = "") -> str:
     head = f"ltrim(substr({content}, 1, 80), ' ' || char(9, 10, 13))"
     lcm = " OR ".join(f"{head} GLOB '{glob}'" for glob in _SUMMARY_HEADS)
     hermes = " OR ".join(f"{head} GLOB '{glob}'" for glob in _HERMES_SUMMARY_HEADS)
-    return (f"NOT ({role} IN ('user', 'assistant') AND ({lcm} OR (({hermes}) AND instr({content}, '{_SUMMARY_END}') = 0)))")
+    return f"NOT ({role} IN ('user', 'assistant') AND ({lcm} OR (({hermes}) AND instr({content}, '{_SUMMARY_END}') = 0)))"
 
 
 # Hermes' compaction folds its summary into the first row it keeps when no
@@ -115,7 +131,9 @@ def _not_summary(alias: str = "") -> str:
 # the same shapes, held equal by upstream/test_cron_bot_chat.py).
 _MERGED_PRIOR_HEADER = "[PRIOR CONTEXT \u2014 for reference only; not a new message]"
 _MERGED_SUMMARY_DELIMITER = "[END OF PRIOR CONTEXT \u2014 COMPACTION SUMMARY BELOW]"
-_SUMMARY_END_MARKER = "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
+_SUMMARY_END_MARKER = (
+    "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
+)
 
 
 def _shown(alias: str = "") -> str:
@@ -123,13 +141,19 @@ def _shown(alias: str = "") -> str:
     reply's without the summary a compaction folded into it, so a cut from
     its head reads the row's own words."""
     content, role, blank = f"{alias}content", f"{alias}role", "' ' || char(9, 10, 13)"
-    header, delimiter, end = len(_MERGED_PRIOR_HEADER), _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER
-    return (f"(CASE WHEN {role} IN ('user', 'assistant') AND substr({content}, 1, {header}) = '{_MERGED_PRIOR_HEADER}' "
-            f"AND instr({content}, '{delimiter}') > 0 "
-            f"THEN trim(substr({content}, {header + 1}, instr({content}, '{delimiter}') - {header + 1}), {blank}) "
-            f"WHEN {role} IN ('user', 'assistant') AND instr({content}, '{end}') > 0 "
-            f"THEN ltrim(substr({content}, instr({content}, '{end}') + {len(end)}), {blank}) "
-            f"ELSE {content} END)")
+    header, delimiter, end = (
+        len(_MERGED_PRIOR_HEADER),
+        _MERGED_SUMMARY_DELIMITER,
+        _SUMMARY_END_MARKER,
+    )
+    return (
+        f"(CASE WHEN {role} IN ('user', 'assistant') AND substr({content}, 1, {header}) = '{_MERGED_PRIOR_HEADER}' "
+        f"AND instr({content}, '{delimiter}') > 0 "
+        f"THEN trim(substr({content}, {header + 1}, instr({content}, '{delimiter}') - {header + 1}), {blank}) "
+        f"WHEN {role} IN ('user', 'assistant') AND instr({content}, '{end}') > 0 "
+        f"THEN ltrim(substr({content}, instr({content}, '{end}') + {len(end)}), {blank}) "
+        f"ELSE {content} END)"
+    )
 
 
 def _row(cursor: sqlite3.Cursor, values: tuple) -> sqlite3.Row:
@@ -140,7 +164,7 @@ def _row(cursor: sqlite3.Cursor, values: tuple) -> sqlite3.Row:
         index = keys.index("content")
         content = typed(values[index])
         if content is not values[index]:
-            row = sqlite3.Row(cursor, values[:index] + (content,) + values[index + 1:])
+            row = sqlite3.Row(cursor, (*values[:index], content, *values[index + 1 :]))
     return row
 
 
@@ -161,23 +185,40 @@ def find_home_chat(home: Path, title: str) -> list[HomeChat]:
     parent's title, and reopening the parent follows it there. More than one
     means the user has to pick (``pulse home``). A bot's workstream never
     counts, though a resolved one is shown in Hermes (notifier #540)."""
-    rows = _run(home, (
-        "SELECT id, title, pinned FROM sessions s WHERE title = ? AND archived = 0 AND hidden = 0 "
-        "AND parent_session_id IS NULL AND " + _NOT_WORK + " "
-        "ORDER BY pinned DESC, COALESCE(last_activity_at, started_at) DESC"
-    ), (title, _workstreams(home)))
+    rows = _run(
+        home,
+        (
+            "SELECT id, title, pinned FROM sessions s WHERE title = ? AND archived = 0 AND hidden = 0 "
+            "AND parent_session_id IS NULL AND " + _NOT_WORK + " "
+            "ORDER BY pinned DESC, COALESCE(last_activity_at, started_at) DESC"
+        ),
+        (title, _workstreams(home)),
+    )
     return [HomeChat(row["id"], row["title"], bool(row["pinned"])) for row in rows]
 
 
-def chat_by_id(home: Path, chat_id: str) -> Optional[HomeChat]:
-    rows = _run(home, "SELECT id, title, pinned FROM sessions WHERE id = ? AND archived = 0 AND hidden = 0",
-                (chat_id,))
-    return HomeChat(rows[0]["id"], rows[0]["title"] or "", bool(rows[0]["pinned"])) if rows else None
+def chat_by_id(home: Path, chat_id: str) -> HomeChat | None:
+    rows = _run(
+        home,
+        "SELECT id, title, pinned FROM sessions WHERE id = ? AND archived = 0 AND hidden = 0",
+        (chat_id,),
+    )
+    return (
+        HomeChat(rows[0]["id"], rows[0]["title"] or "", bool(rows[0]["pinned"])) if rows else None
+    )
 
 
 # What Hermes reads a chat's model back from when it reopens it.
-MODEL_COLUMNS = ("id", "title", "hidden", "model", "model_config", "billing_provider", "billing_base_url",
-                 "billing_mode")
+MODEL_COLUMNS = (
+    "id",
+    "title",
+    "hidden",
+    "model",
+    "model_config",
+    "billing_provider",
+    "billing_base_url",
+    "billing_mode",
+)
 # A chat and the sessions it continued into, as Hermes reopens it along them:
 # children that aren't a branch, a subagent's run, a reset or a tool's
 # session. Continuations inherit model_config, so a marker only makes a fork
@@ -185,24 +226,34 @@ MODEL_COLUMNS = ("id", "title", "hidden", "model", "model_config", "billing_prov
 _CONTINUED = (
     "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT s.id FROM sessions s JOIN chain c "
     "ON s.parent_session_id = c.id WHERE COALESCE(s.source, '') != 'tool'"
-    + "".join(f" AND COALESCE(json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{{}}' END, "
-              f"'$.{marker}'), '') != c.id" for marker in ("_branched_from", "_delegate_from", "_reset_from"))
-    + ") ")
+    + "".join(
+        f" AND COALESCE(json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{{}}' END, "
+        f"'$.{marker}'), '') != c.id"
+        for marker in ("_branched_from", "_delegate_from", "_reset_from")
+    )
+    + ") "
+)
 
 
-def chat_model_row(home: Path, chat_id: str) -> Optional[dict]:
+def chat_model_row(home: Path, chat_id: str) -> dict | None:
     """The ``MODEL_COLUMNS`` of the session the chat continues in now, the
     one Hermes reads its model back from, or None when that names no model:
     the chat runs on Hermes's main model."""
-    rows = _run(home, _CONTINUED + (
-        f"SELECT {', '.join(MODEL_COLUMNS)} FROM sessions WHERE id IN (SELECT id FROM chain) "
-        "ORDER BY started_at DESC, id DESC LIMIT 1"), (chat_id,))
+    rows = _run(
+        home,
+        _CONTINUED
+        + (
+            f"SELECT {', '.join(MODEL_COLUMNS)} FROM sessions WHERE id IN (SELECT id FROM chain) "
+            "ORDER BY started_at DESC, id DESC LIMIT 1"
+        ),
+        (chat_id,),
+    )
     if not rows or not (rows[0]["model"] or rows[0]["model_config"]):
         return None
     return dict(rows[0])
 
 
-def find_turn(home: Path, *, chat_id: str, tag: str, since: float) -> Optional[TurnRows]:
+def find_turn(home: Path, *, chat_id: str, tag: str, since: float) -> TurnRows | None:
     """The user row carrying ``tag`` in the chat or the sessions it continued
     into (compression, branches), written at or after ``since``, and the rows
     after it. Archived rows count too: compaction keeps them as inactive.
@@ -210,20 +261,32 @@ def find_turn(home: Path, *, chat_id: str, tag: str, since: float) -> Optional[T
     new session, and the reply follows it there. Hermes' status line for a
     turn its compaction ended before the model ran is never the reply: it
     goes in ``skipped``."""
-    users = _run(home, (
-        "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT s.id FROM sessions s JOIN chain c "
-        "ON s.parent_session_id = c.id) "
-        "SELECT m.id, m.session_id, m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chain) "
-        "AND m.role = 'user' AND m.timestamp >= ? AND instr(m.content, ?) > 0 ORDER BY m.id DESC LIMIT 1"
-    ), (chat_id, since, tag))
+    users = _run(
+        home,
+        (
+            "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT s.id FROM sessions s JOIN chain c "
+            "ON s.parent_session_id = c.id) "
+            "SELECT m.id, m.session_id, m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chain) "
+            "AND m.role = 'user' AND m.timestamp >= ? AND instr(m.content, ?) > 0 ORDER BY m.id DESC LIMIT 1"
+        ),
+        (chat_id, since, tag),
+    )
     if not users:
         return None
     user_id, session_id = users[0]["id"], users[0]["session_id"]
     prompt = users[0]["content"] if isinstance(users[0]["content"], str) else ""
-    rows = _run(home, (
-        "SELECT id, role, " + _shown() + " AS content, display_kind, " + _not_summary() + " AS own "
-        "FROM messages WHERE session_id = ? AND id > ? ORDER BY id"
-    ), (session_id, user_id))
+    rows = _run(
+        home,
+        (
+            "SELECT id, role, "
+            + _shown()
+            + " AS content, display_kind, "
+            + _not_summary()
+            + " AS own "
+            "FROM messages WHERE session_id = ? AND id > ? ORDER BY id"
+        ),
+        (session_id, user_id),
+    )
     reply, reply_id, failed, closed, skipped = "", None, False, False, ""
     for row in rows:
         if row["role"] == "user":
@@ -267,8 +330,11 @@ def _workstreams(home: Path) -> str:
 
 
 # Not a workstream's chat, nor any chat that continues it. Takes the json list.
-_NOT_WORK = ("s.id NOT IN (WITH RECURSIVE work(id) AS (SELECT value FROM json_each(?) "
-             "UNION SELECT c.id FROM sessions c JOIN work ON c.parent_session_id = work.id) SELECT id FROM work)")
+_NOT_WORK = (
+    "s.id NOT IN (WITH RECURSIVE work(id) AS (SELECT value FROM json_each(?) "
+    "UNION SELECT c.id FROM sessions c JOIN work ON c.parent_session_id = work.id) SELECT id FROM work)"
+)
+
 
 # A subagent's run (tools/delegate_tool): its "user" turn is the brief the
 # parent agent or a job wrote, never the person. As room_memory._delegated
@@ -284,11 +350,16 @@ def _subagent(home: Path) -> str:
         raise HermesUnreadable(str(error)) from error
     finally:
         conn.close()
-    marks = ("(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END)"
-             if "model_config" in columns else "'{}'")
-    return (f"(COALESCE(json_extract({marks}, '$._branched_from'), '') = '' AND "
-            f"(lower(COALESCE(s.source, '')) = 'subagent' OR "
-            f"COALESCE(json_extract({marks}, '$._delegate_from'), '') != ''))")
+    marks = (
+        "(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END)"
+        if "model_config" in columns
+        else "'{}'"
+    )
+    return (
+        f"(COALESCE(json_extract({marks}, '$._branched_from'), '') = '' AND "
+        f"(lower(COALESCE(s.source, '')) = 'subagent' OR "
+        f"COALESCE(json_extract({marks}, '$._delegate_from'), '') != ''))"
+    )
 
 
 # The chats a person had: every session but ``excluded`` (the home chat's
@@ -299,91 +370,153 @@ _EXCLUDED = (
     "WITH RECURSIVE up(id, parent) AS (SELECT id, parent_session_id FROM sessions WHERE id = ? "
     "UNION SELECT s.id, s.parent_session_id FROM sessions s JOIN up ON s.id = up.parent), "
     "excluded(id) AS (SELECT ? UNION SELECT id FROM up "
-    "UNION SELECT s.id FROM sessions s JOIN excluded e ON s.parent_session_id = e.id) ")
+    "UNION SELECT s.id FROM sessions s JOIN excluded e ON s.parent_session_id = e.id) "
+)
 
 
 def _person_rows(home: Path) -> str:
-    return ("m.role IN ('user', 'assistant') AND m.active = 1 AND m.display_kind IS NULL AND " + _not_summary("m.") + " "
-            "AND (s.source IS NULL OR s.source != 'cron') AND s.hidden = 0 "
-            "AND s.id NOT IN (SELECT id FROM excluded) AND NOT " + _subagent(home) + " AND " + _NOT_WORK)
+    return (
+        "m.role IN ('user', 'assistant') AND m.active = 1 AND m.display_kind IS NULL AND "
+        + _not_summary("m.")
+        + " "
+        "AND (s.source IS NULL OR s.source != 'cron') AND s.hidden = 0 "
+        "AND s.id NOT IN (SELECT id FROM excluded) AND NOT " + _subagent(home) + " AND " + _NOT_WORK
+    )
 
 
 def subagent_chats(home: Path, chat_ids: Iterable[str]) -> set[str]:
     """Which of ``chat_ids`` are a subagent's runs (``_subagent``)."""
     ids = json.dumps(sorted({chat for chat in chat_ids if chat}))
-    rows = _run(home, "SELECT s.id FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND "
-                + _subagent(home), (ids,))
+    rows = _run(
+        home,
+        "SELECT s.id FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND "
+        + _subagent(home),
+        (ids,),
+    )
     return {row["id"] for row in rows}
 
 
-def recent_messages(home: Path, *, exclude_chat: str, since: float, max_chars: int = 2000,
-                    limit: int = 3000) -> list[sqlite3.Row]:
+def recent_messages(
+    home: Path, *, exclude_chat: str, since: float, max_chars: int = 2000, limit: int = 3000
+) -> list[sqlite3.Row]:
     """User and assistant rows since ``since`` in the chats a person had:
     not any part of ``exclude_chat``'s compression chain, not cron or subagent runs, hidden
     chats, a bot's workstreams or hidden rows. The newest ``limit``, each cut to ``max_chars``,
     oldest first, with the chat's id and title."""
-    return _run(home, (
-        _EXCLUDED + "SELECT * FROM (SELECT s.id AS chat_id, s.title, m.role, substr(" + _shown("m.") + ", 1, ?) AS content, "
-        "m.timestamp, m.id FROM messages m JOIN sessions s ON s.id = m.session_id "
-        "WHERE m.timestamp >= ? AND " + _person_rows(home) + " "
-        "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?) ORDER BY timestamp, id"
-    ), (exclude_chat, exclude_chat, max_chars, since, _workstreams(home), limit))
+    return _run(
+        home,
+        (
+            _EXCLUDED
+            + "SELECT * FROM (SELECT s.id AS chat_id, s.title, m.role, substr("
+            + _shown("m.")
+            + ", 1, ?) AS content, "
+            "m.timestamp, m.id FROM messages m JOIN sessions s ON s.id = m.session_id "
+            "WHERE m.timestamp >= ? AND " + _person_rows(home) + " "
+            "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?) ORDER BY timestamp, id"
+        ),
+        (exclude_chat, exclude_chat, max_chars, since, _workstreams(home), limit),
+    )
 
 
-def chat_activity(home: Path, *, exclude_chat: str, since: float,
-                  until: Optional[float] = None, max_chars: int = 2000) -> list[sqlite3.Row]:
+def chat_activity(
+    home: Path,
+    *,
+    exclude_chat: str,
+    since: float,
+    until: float | None = None,
+    max_chars: int = 2000,
+) -> list[sqlite3.Row]:
     """Per chat a person wrote in after ``since`` (and up to ``until``, as
     in ``recent_messages``): its id, the chat it continued from, its newest
     such row's id and time, and how many characters its rows hold, each
     counted up to ``max_chars``."""
-    return _run(home, (
-        _EXCLUDED + "SELECT s.id AS chat_id, s.parent_session_id AS parent, MAX(m.id) AS last_id, "
-        "MAX(m.timestamp) AS last_at, SUM(MIN(LENGTH(m.content), ?)) AS chars FROM messages m "
-        "JOIN sessions s ON s.id = m.session_id WHERE m.timestamp > ? AND m.timestamp <= ? AND "
-        + _person_rows(home) + " GROUP BY s.id ORDER BY last_at"
-    ), (exclude_chat, exclude_chat, max_chars, since, float("inf") if until is None else until,
-        _workstreams(home)))
+    return _run(
+        home,
+        (
+            _EXCLUDED
+            + "SELECT s.id AS chat_id, s.parent_session_id AS parent, MAX(m.id) AS last_id, "
+            "MAX(m.timestamp) AS last_at, SUM(MIN(LENGTH(m.content), ?)) AS chars FROM messages m "
+            "JOIN sessions s ON s.id = m.session_id WHERE m.timestamp > ? AND m.timestamp <= ? AND "
+            + _person_rows(home)
+            + " GROUP BY s.id ORDER BY last_at"
+        ),
+        (
+            exclude_chat,
+            exclude_chat,
+            max_chars,
+            since,
+            float("inf") if until is None else until,
+            _workstreams(home),
+        ),
+    )
 
 
-def chat_messages(home: Path, *, chat_id: str, after_id: int, since: float, max_chars: int,
-                  limit: int, until: Optional[float] = None, newest: bool = False) -> list[sqlite3.Row]:
+def chat_messages(
+    home: Path,
+    *,
+    chat_id: str,
+    after_id: int,
+    since: float,
+    max_chars: int,
+    limit: int,
+    until: float | None = None,
+    newest: bool = False,
+) -> list[sqlite3.Row]:
     """One chat's visible user and assistant rows after row ``after_id`` and
     time ``since`` (up to ``until``), oldest first, each cut to ``max_chars``:
     the first ``limit`` of them, or with ``newest`` the last."""
-    rows = _run(home, (
-        "SELECT id, role, substr(" + _shown() + ", 1, ?) AS content, timestamp FROM messages "
-        "WHERE session_id = ? AND id > ? AND timestamp > ? AND timestamp <= ? AND role IN ('user', 'assistant') "
-        f"AND active = 1 AND display_kind IS NULL AND {_not_summary()} ORDER BY id {'DESC' if newest else ''} LIMIT ?"
-    ), (max_chars, chat_id, after_id, since, float("inf") if until is None else until, limit))
+    rows = _run(
+        home,
+        (
+            "SELECT id, role, substr(" + _shown() + ", 1, ?) AS content, timestamp FROM messages "
+            "WHERE session_id = ? AND id > ? AND timestamp > ? AND timestamp <= ? AND role IN ('user', 'assistant') "
+            f"AND active = 1 AND display_kind IS NULL AND {_not_summary()} ORDER BY id {'DESC' if newest else ''} LIMIT ?"
+        ),
+        (max_chars, chat_id, after_id, since, float("inf") if until is None else until, limit),
+    )
     return rows[::-1] if newest else rows
 
 
-def row_time(home: Path, *, chat_id: str, row_id: int) -> Optional[float]:
+def row_time(home: Path, *, chat_id: str, row_id: int) -> float | None:
     """When row ``row_id`` of the chat was written, whether or not
     compaction has since made it inactive; None when it isn't there."""
-    rows = _run(home, "SELECT timestamp FROM messages WHERE id = ? AND session_id = ?", (row_id, chat_id))
+    rows = _run(
+        home, "SELECT timestamp FROM messages WHERE id = ? AND session_id = ?", (row_id, chat_id)
+    )
     return float(rows[0]["timestamp"]) if rows else None
 
 
-def user_row_before(home: Path, *, chat_id: str, before_id: int, max_chars: int) -> Optional[sqlite3.Row]:
+def user_row_before(
+    home: Path, *, chat_id: str, before_id: int, max_chars: int
+) -> sqlite3.Row | None:
     """One chat's last visible user row before row ``before_id``, cut to
     ``max_chars``: the one Hermes's rows from there on answer."""
-    rows = _run(home, (
-        "SELECT id, role, substr(" + _shown() + ", 1, ?) AS content, timestamp FROM messages "
-        "WHERE session_id = ? AND id < ? AND role = 'user' AND active = 1 AND display_kind IS NULL "
-        "AND " + _not_summary() + " ORDER BY id DESC LIMIT 1"
-    ), (max_chars, chat_id, before_id))
+    rows = _run(
+        home,
+        (
+            "SELECT id, role, substr(" + _shown() + ", 1, ?) AS content, timestamp FROM messages "
+            "WHERE session_id = ? AND id < ? AND role = 'user' AND active = 1 AND display_kind IS NULL "
+            "AND " + _not_summary() + " ORDER BY id DESC LIMIT 1"
+        ),
+        (max_chars, chat_id, before_id),
+    )
     return rows[0] if rows else None
 
 
 def user_text_after(home: Path, *, session_id: str, tag: str) -> list[str]:
     """What the user wrote after the user row carrying ``tag``, up to the
     next hidden (Pulse) row."""
-    rows = _run(home, (
-        "SELECT role, " + _shown() + " AS content, display_kind FROM messages WHERE session_id = ? AND role = 'user' AND id > ("
-        "SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user' AND instr(content, ?) > 0) "
-        "AND " + _not_summary() + " ORDER BY id"
-    ), (session_id, session_id, tag))
+    rows = _run(
+        home,
+        (
+            "SELECT role, "
+            + _shown()
+            + " AS content, display_kind FROM messages WHERE session_id = ? AND role = 'user' AND id > ("
+            "SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user' AND instr(content, ?) > 0) "
+            "AND " + _not_summary() + " ORDER BY id"
+        ),
+        (session_id, session_id, tag),
+    )
     text = []
     for row in rows:
         if row["display_kind"] is not None:
@@ -401,60 +534,29 @@ _LATER = (
     "UNION SELECT s.id, s.parent_session_id FROM sessions s JOIN up ON s.id = up.parent), "
     "excluded(id) AS (SELECT id FROM seed UNION SELECT id FROM up "
     "UNION SELECT s.id FROM sessions s JOIN excluded e ON s.parent_session_id = e.id) "
-    "SELECT s.id AS chat_id, s.title, s.source, m.role, substr(" + _shown("m.") + ", 1, ?) AS content, m.timestamp, m.id "
+    "SELECT s.id AS chat_id, s.title, s.source, m.role, substr("
+    + _shown("m.")
+    + ", 1, ?) AS content, m.timestamp, m.id "
     "FROM messages m JOIN sessions s ON s.id = m.session_id "
     "WHERE m.timestamp > ? AND m.role IN ('user', 'assistant') AND m.active = 1 AND m.display_kind IS NULL "
-    "AND " + _not_summary("m.") + " AND s.hidden = 0 AND s.id NOT IN (SELECT id FROM excluded) AND " + _NOT_WORK + " "
-    "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?")
+    "AND "
+    + _not_summary("m.")
+    + " AND s.hidden = 0 AND s.id NOT IN (SELECT id FROM excluded) AND "
+    + _NOT_WORK
+    + " "
+    "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?"
+)
 
 
-def later_messages(home: Path, *, after: float, exclude: Iterable[str], max_chars: int,
-                   limit: int) -> list[sqlite3.Row]:
+def later_messages(
+    home: Path, *, after: float, exclude: Iterable[str], max_chars: int, limit: int
+) -> list[sqlite3.Row]:
     """Visible user and assistant rows written after ``after`` in any chat
     or cron run but the ones in ``exclude`` and their compression chains,
     newest first, each cut to ``max_chars``, with the chat's id, title and
     source."""
     ids = json.dumps([chat for chat in exclude if chat])
     return _run(home, _LATER, (ids, max_chars, after, _workstreams(home), limit))
-
-
-def chain_ids(home: Path, chat_id: str) -> set[str]:
-    """``chat_id`` and the chats in its compression chain, up and down."""
-    rows = _run(home, (
-        "WITH RECURSIVE up(id, parent) AS (SELECT id, parent_session_id FROM sessions WHERE id = ? "
-        "UNION SELECT s.id, s.parent_session_id FROM sessions s JOIN up ON s.id = up.parent), "
-        "chain(id) AS (SELECT id FROM up UNION SELECT s.id FROM sessions s JOIN chain c ON s.parent_session_id = c.id) "
-        "SELECT id FROM chain"), (chat_id,))
-    return {row["id"] for row in rows} | {chat_id}
-
-
-def chat_places(home: Path, ids: Iterable[str]) -> dict[str, tuple[str, float]]:
-    """Where each chat in ``ids`` runs and when it last moved: its source
-    (Hermes' platform name, "" for the app's own) and the latest activity
-    through its compression chain, for Do it to tell a messaging chat or a
-    stale one from a good place to act (issue 3827)."""
-    wanted = sorted({chat for chat in ids if chat})
-    if not wanted:
-        return {}
-    rows = _run(home, (
-        "WITH RECURSIVE chain(start, id) AS (SELECT id, id FROM sessions WHERE id IN (SELECT value FROM json_each(?)) "
-        "UNION SELECT c.start, s.id FROM sessions s JOIN chain c ON s.parent_session_id = c.id "
-        "WHERE COALESCE(s.source, '') != 'tool') "
-        "SELECT c.start, (SELECT COALESCE(source, '') FROM sessions WHERE id = c.start) AS source, "
-        "MAX(MAX(COALESCE(s.last_activity_at, 0), COALESCE(s.started_at, 0), "
-        "COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id), 0))) AS moved "
-        "FROM chain c JOIN sessions s ON s.id = c.id GROUP BY c.start"), (json.dumps(wanted),))
-    return {row["start"]: ((row["source"] or "").lower(), float(row["moved"] or 0)) for row in rows}
-
-
-def chat_titles(home: Path, ids: Iterable[str]) -> dict[str, str]:
-    """Titles of the chats in ``ids``."""
-    wanted = sorted({chat for chat in ids if chat})
-    if not wanted:
-        return {}
-    rows = _run(home, "SELECT id, title FROM sessions WHERE id IN (SELECT value FROM json_each(?))",
-                (json.dumps(wanted),))
-    return {row["id"]: row["title"] or "" for row in rows}
 
 
 # A Kanban task's worker runs in a session of its own, which Hermes won't
@@ -478,49 +580,9 @@ _WORKERS = (
     "ORDER BY m.id LIMIT 1) AS tail, "
     "(SELECT length(m.content) FROM messages m WHERE m.session_id = up.id AND m.role = 'user' "
     "ORDER BY m.id LIMIT 1) AS size "
-    "FROM up ORDER BY up.start, up.depth")
-
-
-def worker_tasks(home: Path, ids: Iterable[str]) -> dict[str, str]:
-    """The ones of ``ids`` that are a Kanban task's worker, each with its
-    task's id ("" when no message names it): a tagged worker's from its
-    first message, or that of the session it was compressed from."""
-    wanted = sorted({chat for chat in ids if chat})
-    if not wanted:
-        return {}
-    rows = _run(home, _WORKERS, (json.dumps(wanted), _WORKER_DEPTH, _PROMPT_TAIL))
-    found: dict[str, str] = {}
-    for row in rows:
-        source = (row["source"] or "").lower()
-        tail = row["tail"] if isinstance(row["tail"], str) else ""
-        prompt = _WORKER_PROMPT.search(tail) if (row["size"] or 0) <= len(tail) or source == WORKER_SOURCE else None
-        if row["depth"] == 0:
-            if source == WORKER_SOURCE:
-                found[row["start"]] = ""
-            elif source in LEGACY_WORKER_SOURCES and prompt and tail.strip().lower().startswith("work kanban task"):
-                found[row["start"]] = prompt.group(1)
-                continue
-        if row["start"] in found and not found[row["start"]] and source == WORKER_SOURCE and prompt:
-            found[row["start"]] = prompt.group(1)
-    return found
+    "FROM up ORDER BY up.start, up.depth"
+)
 
 
 # A row with text: not a reply that only called tools.
 SAID = "AND trim(coalesce(content, '')) != '' "
-
-
-def chain_messages(home: Path, *, chat_id: str, after_id: int, max_chars: int, limit: int,
-                   said: bool = False) -> list[sqlite3.Row]:
-    """``chat_messages`` with ``newest``, through the chat and the sessions
-    it continued into (compression, branches): the last ``limit`` visible
-    user and assistant rows after row ``after_id``, oldest first. With
-    ``said``, only rows with text (not a reply that only called tools)."""
-    rows = _run(home, (
-        "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT s.id FROM sessions s JOIN chain c "
-        "ON s.parent_session_id = c.id) "
-        "SELECT id, role, substr(" + _shown() + ", 1, ?) AS content, timestamp FROM messages "
-        "WHERE session_id IN (SELECT id FROM chain) AND id > ? AND role IN ('user', 'assistant') "
-        "AND active = 1 AND display_kind IS NULL AND " + _not_summary() + " " + (SAID if said else "") + "ORDER BY id DESC LIMIT ?"
-    ), (chat_id, max_chars, after_id, limit))
-    return rows[::-1]
-

@@ -28,10 +28,11 @@ from __future__ import annotations
 import calendar
 import logging
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, Collection, Optional, Sequence
+from typing import Any
 
 from . import pulse_store as store
 
@@ -47,8 +48,13 @@ DEADLINE = "deadline"
 AHEAD, EVE, DAY = "ahead", "eve", "day"
 SOON, LAST = "soon", "last"
 STAGES = {AHEAD: (14, 2), EVE: (1, 1), DAY: (0, 0), SOON: (7, 2), LAST: (1, 0)}
-STAGE_WORDS = {AHEAD: "two weeks ahead", EVE: "the day before", DAY: "on the day", SOON: "a week ahead",
-               LAST: "the day before"}
+STAGE_WORDS = {
+    AHEAD: "two weeks ahead",
+    EVE: "the day before",
+    DAY: "on the day",
+    SOON: "a week ahead",
+    LAST: "the day before",
+}
 # How far ahead the look ahead lists dates.
 WINDOW_DAYS = 14
 # A year before this is a placeholder or a typo, not when it began.
@@ -62,14 +68,15 @@ _DATE = re.compile(r"(?:(\d{4})-|--)?(\d{2})-(\d{2})")
 class Yearly:
     """A date that comes back every year: a picked person's birthday, or a
     fact memory kept."""
+
     key: str  # "person:<contact id>" or "fact:<item id>"
     occasion: str  # BIRTHDAY, ANNIVERSARY or OTHER
     month: int
     day: int
-    year: Optional[int]  # the year it began, when known
+    year: int | None  # the year it began, when known
     who: str = ""  # a picked person's nickname, else their name
     relation: str = ""  # what they are to the user, as the user typed it ("wife")
-    item: Optional[dict] = None  # the fact, for a fact's
+    item: dict | None = None  # the fact, for a fact's
 
     @property
     def what(self) -> str:
@@ -81,11 +88,12 @@ class Yearly:
 class Deadline:
     """A deadline memory kept from the Shortcuts inbox: the day by which
     something of the user's ends or is due, once."""
+
     key: str  # "deadline:<item id>"
     on: date
     item: dict  # the deadline
     occasion: str = DEADLINE
-    year: Optional[int] = None
+    year: int | None = None
 
     @property
     def what(self) -> str:
@@ -95,11 +103,12 @@ class Deadline:
 @dataclass(frozen=True)
 class Coming:
     """A yearly date or a deadline within the look ahead's window."""
+
     date: Yearly | Deadline
     on: date  # when it next comes round
     days: int  # days from today
     stage: str  # the lead time due today, or ""
-    years: Optional[int]  # the age it marks, or how many years, when its year is known
+    years: int | None  # the age it marks, or how many years, when its year is known
 
     @property
     def ref(self) -> str:
@@ -114,7 +123,7 @@ def ref(key: str, on: date, stage: str) -> str:
     return f"date:{key}:{on.isoformat()}:{stage}"
 
 
-def parse(value: Any) -> Optional[tuple[Optional[int], int, int]]:
+def parse(value: Any) -> tuple[int | None, int, int] | None:
     """A yearly date as stored, as (year or None, month, day); None when it
     isn't one. A year before MIN_YEAR, or one that makes 29 February no real
     date, counts as none."""
@@ -168,7 +177,9 @@ def stages(occasion: str) -> tuple[str, ...]:
 
 def stage_on(occasion: str, days: int) -> str:
     """The lead time due ``days`` out, or ""."""
-    return next((name for name in stages(occasion) if STAGES[name][1] <= days <= STAGES[name][0]), "")
+    return next(
+        (name for name in stages(occasion) if STAGES[name][1] <= days <= STAGES[name][0]), ""
+    )
 
 
 def people(home: Path) -> list[Yearly]:
@@ -176,7 +187,7 @@ def people(home: Path) -> list[Yearly]:
     sharing them; none when nothing is shared or the store can't be read."""
     try:
         from ...phone_store import store_for as phone_store_for  # ty: ignore[import-not-found]
-    except Exception:  # noqa: BLE001 — no phone store in this build
+    except Exception:
         return []
     phone = phone_store_for(home)[0]
     if not phone.exists():
@@ -187,7 +198,7 @@ def people(home: Path) -> list[Yearly]:
                 return []
             db, device = opened
             found = phone.contacts(db, device["id"])
-    except Exception:  # noqa: BLE001 — the look ahead goes without them
+    except Exception:
         logger.debug("conduit_push: Pulse couldn't read the picked people", exc_info=True)
         return []
     out = []
@@ -197,12 +208,23 @@ def people(home: Path) -> list[Yearly]:
         if parsed is None or not who or not person.get("id"):
             continue
         year, month, day = parsed
-        out.append(Yearly(key=f"person:{person['id']}", occasion=BIRTHDAY, month=month, day=day, year=year, who=who,
-                          relation=str(person.get("relation") or "").strip()))
+        out.append(
+            Yearly(
+                key=f"person:{person['id']}",
+                occasion=BIRTHDAY,
+                month=month,
+                day=day,
+                year=year,
+                who=who,
+                relation=str(person.get("relation") or "").strip(),
+            )
+        )
     return out
 
 
-def facts(pulse_store: store.PulseStore, profile: Optional[str] = None, without: Sequence[str] = ()) -> list[Yearly]:
+def facts(
+    pulse_store: store.PulseStore, profile: str | None = None, without: Sequence[str] = ()
+) -> list[Yearly]:
     """The yearly dates memory kept (open facts with ``every_year``), of
     ``profile`` ("" for this one) or every profile's (None) but the ones
     named in ``without``."""
@@ -213,7 +235,16 @@ def facts(pulse_store: store.PulseStore, profile: Optional[str] = None, without:
             continue
         year, month, day = parsed
         occasion = item["occasion"] if item["occasion"] in (BIRTHDAY, ANNIVERSARY) else OTHER
-        out.append(Yearly(key=f"fact:{item['id']}", occasion=occasion, month=month, day=day, year=year, item=item))
+        out.append(
+            Yearly(
+                key=f"fact:{item['id']}",
+                occasion=occasion,
+                month=month,
+                day=day,
+                year=year,
+                item=item,
+            )
+        )
     return out
 
 
@@ -226,9 +257,14 @@ def yearly(pulse_store: store.PulseStore, home: Path) -> list[Yearly]:
     picked = people(home)
     birthdays = {(person.month, person.day) for person in picked}
     every = pulse_store.get("report_profiles") == "all"
-    kept = facts(pulse_store, None if every else "", pulse_store.excluded_profiles() if every else ())
-    return picked + [fact for fact in kept
-                     if not (fact.occasion == BIRTHDAY and (fact.month, fact.day) in birthdays)]
+    kept = facts(
+        pulse_store, None if every else "", pulse_store.excluded_profiles() if every else ()
+    )
+    return picked + [
+        fact
+        for fact in kept
+        if not (fact.occasion == BIRTHDAY and (fact.month, fact.day) in birthdays)
+    ]
 
 
 def deadlines(pulse_store: store.PulseStore) -> list[Deadline]:
@@ -243,7 +279,9 @@ def deadlines(pulse_store: store.PulseStore) -> list[Deadline]:
     return out
 
 
-def coming(dates: Sequence[Yearly | Deadline], today: date, days: int = WINDOW_DAYS) -> list[Coming]:
+def coming(
+    dates: Sequence[Yearly | Deadline], today: date, days: int = WINDOW_DAYS
+) -> list[Coming]:
     """The dates that come round within ``days`` of today (today included),
     soonest first, each with the lead time due today, if any. A deadline
     whose day has passed comes round no more."""
@@ -259,12 +297,12 @@ def coming(dates: Sequence[Yearly | Deadline], today: date, days: int = WINDOW_D
 
 
 def day_words(on: date) -> str:
-    """"Saturday 8 November"."""
+    """ "Saturday 8 November"."""
     return f"{on:%A} {on.day} {on:%B}"
 
 
 def years_words(entry: Coming) -> str:
-    """" (turning 40)" for a birthday, " (10 years)" for the rest, when its
+    """ " (turning 40)" for a birthday, " (10 years)" for the rest, when its
     year is known; else ""."""
     if entry.years is None:
         return ""
@@ -275,7 +313,7 @@ def years_words(entry: Coming) -> str:
 
 def _clip(text: Any, limit: int) -> str:
     text = re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def line(entry: Coming) -> str:
@@ -283,11 +321,15 @@ def line(entry: Coming) -> str:
     and when, and the years when known. A fact's are the user's own words;
     a deadline's, what memory noted, with its time when it has one."""
     if isinstance(entry.date, Deadline):
-        when = {0: "today", 1: f"tomorrow, {day_words(entry.on)}"}.get(entry.days, f"on {day_words(entry.on)}")
+        when = {0: "today", 1: f"tomorrow, {day_words(entry.on)}"}.get(
+            entry.days, f"on {day_words(entry.on)}"
+        )
         due = str(entry.date.item.get("due") or "")
         at = f" at {due[11:16]}" if "T" in due else ""
         return f"{_clip(entry.date.what, QUOTE_LIMIT)} {when}{at}."
-    when = {DAY: "today", EVE: f"tomorrow, {day_words(entry.on)}"}.get(entry.stage, f"on {day_words(entry.on)}")
+    when = {DAY: "today", EVE: f"tomorrow, {day_words(entry.on)}"}.get(
+        entry.stage, f"on {day_words(entry.on)}"
+    )
     if entry.date.item is None:
         verb = "is" if entry.stage in (DAY, EVE) else "is coming up"
         return f"{entry.date.what} {verb} {when}{years_words(entry)}."
@@ -301,8 +343,12 @@ def why(entry: Coming, said_on: str = "") -> str:
     logged, as words."""
     if isinstance(entry.date, Deadline):
         sender = _clip(entry.date.item.get("sender"), QUOTE_LIMIT)
-        where = (f"From {sender}, logged" if sender else "Logged") + " on your phone" \
-            + (f" on {said_on}" if said_on else "") + "."
+        where = (
+            (f"From {sender}, logged" if sender else "Logged")
+            + " on your phone"
+            + (f" on {said_on}" if said_on else "")
+            + "."
+        )
         return f"{where} Pulse brings up deadlines from your Shortcuts inbox a week ahead and the day before."
     if entry.date.item is None:
         who = entry.date.who + (f" ({entry.date.relation})" if entry.date.relation else "")
@@ -314,7 +360,9 @@ def why(entry: Coming, said_on: str = "") -> str:
     return f"{where} Pulse brings up dates that come back every year the day before and on the day."
 
 
-def next_due(found: Yearly | Deadline, today: date, decided: Collection[str] = ()) -> Optional[tuple[date, str]]:
+def next_due(
+    found: Yearly | Deadline, today: date, decided: Collection[str] = ()
+) -> tuple[date, str] | None:
     """When a date next comes up and at which lead time (today, if one is
     due now), past the lead times the look ahead already decided this time
     round (``decided``: their refs); for `pulse dates` and `pulse inbox`.
@@ -322,7 +370,10 @@ def next_due(found: Yearly | Deadline, today: date, decided: Collection[str] = (
     if isinstance(found, Deadline):
         for name in stages(DEADLINE):
             first, last = STAGES[name]
-            if today <= found.on - timedelta(days=last) and ref(found.key, found.on, name) not in decided:
+            if (
+                today <= found.on - timedelta(days=last)
+                and ref(found.key, found.on, name) not in decided
+            ):
                 return max(found.on - timedelta(days=first), today), name
         return None
     on = next_on(found.month, found.day, today)
@@ -347,7 +398,7 @@ def local_today(zone: tzinfo, now: float) -> date:
     return datetime.fromtimestamp(now, zone).date()
 
 
-def _offset_moment(value: Any) -> Optional[datetime]:
+def _offset_moment(value: Any) -> datetime | None:
     """An ISO moment with a time and an offset ("Z" too); None for a date
     alone, a floating time with no offset, or anything else."""
     text = value.strip() if isinstance(value, str) else ""
@@ -360,7 +411,7 @@ def _offset_moment(value: Any) -> Optional[datetime]:
     return moment if moment.tzinfo is not None else None
 
 
-def in_zone(value: Any, zone: Optional[tzinfo]) -> Optional[datetime]:
+def in_zone(value: Any, zone: tzinfo | None) -> datetime | None:
     """An ISO moment that carries an offset, as the same instant in ``zone``.
 
     The phone keeps an event's start in the zone the event was made in (a
@@ -373,7 +424,7 @@ def in_zone(value: Any, zone: Optional[tzinfo]) -> Optional[datetime]:
     return moment.astimezone(zone) if moment is not None else None
 
 
-def event_day(event: dict, zone: Optional[tzinfo]) -> str:
+def event_day(event: dict, zone: tzinfo | None) -> str:
     """The day ("2026-11-27") a calendar entry starts on in ``zone``: an early
     hour in Tokyo is the evening before in Paris. An all-day entry is a date,
     the same day wherever it's read (the phone may keep it as midnight with an
@@ -383,7 +434,7 @@ def event_day(event: dict, zone: Optional[tzinfo]) -> str:
     return moved.date().isoformat() if moved is not None else str(start or "").strip()[:10]
 
 
-def elsewhere(value: Any, moved: Optional[datetime], event_zone: Any) -> str:
+def elsewhere(value: Any, moved: datetime | None, event_zone: Any) -> str:
     """Where an event was made, when its own clock (``value``, as the phone
     keeps it) differs from ``moved`` (the same instant in the reader's zone),
     so a converted time never leaves its reader guessing: the event's zone
@@ -400,8 +451,10 @@ def elsewhere(value: Any, moved: Optional[datetime], event_zone: Any) -> str:
 
             if original.astimezone(ZoneInfo(name)).utcoffset() == moved.utcoffset():
                 return ""
-        except Exception:  # noqa: BLE001 - a zone name this host doesn't know is still named
+        except Exception:
             pass
         return name
-    minutes = round(original.utcoffset().total_seconds() / 60)  # an offset with seconds rounds to its minute
+    minutes = round(
+        (original.utcoffset() or timedelta()).total_seconds() / 60
+    )  # an offset with seconds rounds to its minute
     return f"UTC{'-' if minutes < 0 else '+'}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
