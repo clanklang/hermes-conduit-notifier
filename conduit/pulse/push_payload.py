@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from ... import compaction_skip
+from ... import compaction_skip  # ty: ignore[import-not-found]
 from . import pulse as _runtime
 from . import pulse_brief as brief
 from . import pulse_candidates as candidates
@@ -38,12 +38,12 @@ def _run_closes(pulse_store: store.PulseStore, attempt: dict, now: float) -> lis
     )
 
 
-def _pushed_picks(attempt: dict) -> list[dict] | None:
+def _pushed_picks(attempt: dict | None) -> list[dict] | None:
     """A report turn's picks that came up as a push (pulse_candidates.levels;
     one journaled before levels were counts as one, as every item rode its
     report's push then); None for a report with no candidate list behind
     it. Raises when Pulse's store can't be read."""
-    picked = _runtime._run_picks(_runtime.open_store(), attempt)
+    picked = _runtime._run_picks(_runtime.open_store(), cast(dict, attempt))
     if picked is None:
         return None
     return [
