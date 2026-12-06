@@ -22,9 +22,10 @@ import functools
 import json
 import os
 import re
+from collections.abc import Iterable, Sequence
 from datetime import datetime, tzinfo
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 from . import pulse_hermes as hermes
 
@@ -39,19 +40,156 @@ MAX_PROCESSES = 12
 # Largest pid os.kill takes; a bigger one is a corrupt checkpoint.
 MAX_PID = 2**31 - 1
 
-_QUOTES = str.maketrans("‘’“”", "''\"\"")
+_QUOTES = str.maketrans("\u2018\u2019“”", "''\"\"")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'.-]{2,}")
 # Words too common to say two messages are about the same thing.
-_COMMON = frozenset("""
-the and for are but not you your yours with this that these those from have has had was were will would
-could should can just any all into onto out about after before again also been being both each few more
-most other some such than then them they their there here when where which while who whom why how what
-its it's i'm i'll i've i'd you'll you're we're we'll our ours let's say said says tell told sure okay ok
-yes yeah done still want wants need needs make made like know get got going gonna one two now later
-today tomorrow yesterday week day time thing things way back over under very really much many well good
-right left new old ask asked check checks checking soon hermes pulse chat user don't didn't doesn't won't
-can't isn't aren't wasn't
-""".split())
+_COMMON = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "are",
+        "but",
+        "not",
+        "you",
+        "your",
+        "yours",
+        "with",
+        "this",
+        "that",
+        "these",
+        "those",
+        "from",
+        "have",
+        "has",
+        "had",
+        "was",
+        "were",
+        "will",
+        "would",
+        "could",
+        "should",
+        "can",
+        "just",
+        "any",
+        "all",
+        "into",
+        "onto",
+        "out",
+        "about",
+        "after",
+        "before",
+        "again",
+        "also",
+        "been",
+        "being",
+        "both",
+        "each",
+        "few",
+        "more",
+        "most",
+        "other",
+        "some",
+        "such",
+        "than",
+        "then",
+        "them",
+        "they",
+        "their",
+        "there",
+        "here",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "why",
+        "how",
+        "what",
+        "its",
+        "it's",
+        "i'm",
+        "i'll",
+        "i've",
+        "i'd",
+        "you'll",
+        "you're",
+        "we're",
+        "we'll",
+        "our",
+        "ours",
+        "let's",
+        "say",
+        "said",
+        "says",
+        "tell",
+        "told",
+        "sure",
+        "okay",
+        "ok",
+        "yes",
+        "yeah",
+        "done",
+        "still",
+        "want",
+        "wants",
+        "need",
+        "needs",
+        "make",
+        "made",
+        "like",
+        "know",
+        "get",
+        "got",
+        "going",
+        "gonna",
+        "one",
+        "two",
+        "now",
+        "later",
+        "today",
+        "tomorrow",
+        "yesterday",
+        "week",
+        "day",
+        "time",
+        "thing",
+        "things",
+        "way",
+        "back",
+        "over",
+        "under",
+        "very",
+        "really",
+        "much",
+        "many",
+        "well",
+        "good",
+        "right",
+        "left",
+        "new",
+        "old",
+        "ask",
+        "asked",
+        "check",
+        "checks",
+        "checking",
+        "soon",
+        "hermes",
+        "pulse",
+        "chat",
+        "user",
+        "don't",
+        "didn't",
+        "doesn't",
+        "won't",
+        "can't",
+        "isn't",
+        "aren't",
+        "wasn't",
+    ]
+)
 
 
 def words(text: Any) -> frozenset[str]:
@@ -72,10 +210,12 @@ def _local(epoch: float, zone: tzinfo) -> str:
 
 def _clip(text: Any, limit: int) -> str:
     text = re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def later_rows(home: Path, *, after: float, exclude: Iterable[str], limit: int = MAX_ROWS) -> list[Any]:
+def later_rows(
+    home: Path, *, after: float, exclude: Iterable[str], limit: int = MAX_ROWS
+) -> list[Any]:
     """Rows written after ``after`` outside the chats in ``exclude``, newest first."""
     return hermes.later_messages(home, after=after, exclude=exclude, max_chars=PER_ROW, limit=limit)
 
@@ -103,7 +243,9 @@ def closest(rows: Sequence[Any], subject: str, *, after: float) -> Any:
     return found[0] if found else None
 
 
-def related(rows: Sequence[Any], subject: str, *, after: float, budget: int = LATER_BUDGET) -> list[Any]:
+def related(
+    rows: Sequence[Any], subject: str, *, after: float, budget: int = LATER_BUDGET
+) -> list[Any]:
     """The rows after ``after`` that share at least MIN_SHARED words with
     ``subject``: the closest first, then the newest, as many as ``budget``
     characters hold; oldest first."""
@@ -123,18 +265,25 @@ def lines(rows: Sequence[Any], zone: tzinfo) -> list[str]:
         where = "cron run" if row["source"] == "cron" else "chat"
         who = "User" if row["role"] == "user" else "Hermes"
         title = _clip(row["title"] or "Untitled", 60)
-        out.append(f"[{_local(row['timestamp'], zone)}] {where} \"{title}\", {who}: {_clip(row['content'], PER_ROW)}")
+        out.append(
+            f'[{_local(row["timestamp"], zone)}] {where} "{title}", {who}: {_clip(row["content"], PER_ROW)}'
+        )
     return out
 
 
-def later_section(home: Path, subject: str, *, after: float, exclude: Iterable[str], zone: tzinfo) -> str:
+def later_section(
+    home: Path, subject: str, *, after: float, exclude: Iterable[str], zone: tzinfo
+) -> str:
     """The "later in other chats" section for one item; "" when nothing
     matches. Raises HermesUnreadable like the other lookups."""
     found = related(later_rows(home, after=after, exclude=exclude), subject, after=after)
     if not found:
         return ""
-    return ("## Later in other chats and cron runs, on the same subject\n"
-            "(Matched by shared words, so some may be about something else.)\n" + "\n".join(lines(found, zone)))
+    return (
+        "## Later in other chats and cron runs, on the same subject\n"
+        "(Matched by shared words, so some may be about something else.)\n"
+        + "\n".join(lines(found, zone))
+    )
 
 
 def _windows_pid_running(pid: int) -> bool:
@@ -143,17 +292,20 @@ def _windows_pid_running(pid: int) -> bool:
     running."""
     import ctypes
     from ctypes import wintypes
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # ty: ignore[missing-attribute]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
-        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: no such process
+        return ctypes.get_last_error() != 87  # ty: ignore[missing-attribute]  # ERROR_INVALID_PARAMETER: no such process
     try:
         code = wintypes.DWORD()
-        return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == 259  # STILL_ACTIVE
+        return (
+            not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == 259
+        )  # STILL_ACTIVE
     finally:
         kernel32.CloseHandle(handle)
 
@@ -162,7 +314,11 @@ def _alive(entry: dict) -> bool:
     """False only for a host process that is surely gone; a sandboxed one,
     or one this process can't signal, counts as running."""
     pid = entry.get("pid")
-    if entry.get("pid_scope") not in (None, "", "host") or not isinstance(pid, int) or isinstance(pid, bool):
+    if (
+        entry.get("pid_scope") not in (None, "", "host")
+        or not isinstance(pid, int)
+        or isinstance(pid, bool)
+    ):
         return True
     if not 0 < pid <= MAX_PID:
         return False
@@ -203,9 +359,10 @@ def _redact(text: str) -> str:
     in case an older Hermes wrote the checkpoint without it; "" when the
     redactor can't be loaded, so nothing unredacted leaves the host."""
     try:
-        from agent.redact import redact_sensitive_text
+        from agent.redact import redact_sensitive_text  # ty: ignore[import-not-found]
+
         return redact_sensitive_text(text, force=True)
-    except Exception:  # noqa: BLE001 - no redactor, no text
+    except Exception:
         return ""
 
 
@@ -218,9 +375,11 @@ def background(home: Path, zone: tzinfo) -> str:
     running = processes(home)
     if not running:
         return ""
+
     def parent(entry: dict) -> str:
         value = entry.get("parent_session_id")
         return value if isinstance(value, str) else ""
+
     try:
         titles = hermes.chat_titles(home, [parent(entry) for entry in running])
     except hermes.HermesUnreadable:
@@ -230,9 +389,11 @@ def background(home: Path, zone: tzinfo) -> str:
         started = _started(entry)
         when = f", since {_local(started, zone)}" if started else ""
         title = titles.get(parent(entry), "")
-        source = f", started in \"{_clip(title, 60)}\"" if title else ""
+        source = f', started in "{_clip(title, 60)}"' if title else ""
         watching = entry.get("watch_patterns")
-        patterns = [_redact(_clip(p, 40)) for p in watching[:3]] if isinstance(watching, list) else []
+        patterns = (
+            [_redact(_clip(p, 40)) for p in watching[:3]] if isinstance(watching, list) else []
+        )
         watch = f", watching for {', '.join(p for p in patterns if p)}" if any(patterns) else ""
         command = _redact(_clip(entry.get("command"), 160)) or "a background process"
         out.append(f"- {command}{when}{source}{watch}")

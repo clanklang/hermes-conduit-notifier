@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from .store_file import StoreFile
 from .store_records import (
@@ -38,20 +38,23 @@ class ProposalStore(StoreFile):
                     conn.execute("ROLLBACK")
                     return None
                 proposal_id = int(
-                    conn.execute(
-                        "INSERT INTO proposals(attempt_id, kind, fields, device, profile, line, created_at, expires_at) "
-                        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            row["attempt_id"],
-                            row["kind"],
-                            json.dumps(row["fields"]),
-                            row["device"],
-                            row["profile"],
-                            row["line"],
-                            row["created_at"],
-                            row["expires_at"],
-                        ),
-                    ).lastrowid
+                    cast(
+                        int,
+                        conn.execute(
+                            "INSERT INTO proposals(attempt_id, kind, fields, device, profile, line, created_at, expires_at) "
+                            "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                row["attempt_id"],
+                                row["kind"],
+                                json.dumps(row["fields"]),
+                                row["device"],
+                                row["profile"],
+                                row["line"],
+                                row["created_at"],
+                                row["expires_at"],
+                            ),
+                        ).lastrowid,
+                    )
                 )
                 conn.execute("COMMIT")
             except BaseException:
@@ -127,10 +130,13 @@ class ProposalStore(StoreFile):
                     conn.execute("ROLLBACK")
                     return None
                 card_id = int(
-                    conn.execute(
-                        f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
-                        tuple(row.values()),
-                    ).lastrowid
+                    cast(
+                        int,
+                        conn.execute(
+                            f"INSERT INTO cards({', '.join(row)}) VALUES({', '.join('?' * len(row))})",
+                            tuple(row.values()),
+                        ).lastrowid,
+                    )
                 )
                 conn.execute("UPDATE proposals SET card_id=? WHERE id=?", (card_id, proposal_id))
                 conn.execute("COMMIT")

@@ -16,15 +16,23 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from datetime import date, datetime, time as clock, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, cast
 
 from ... import phone_tool  # ty: ignore[import-not-found]
-from . import pulse_report as report
-from . import pulse_store as store
 from ...phone_store import LOST_NOTE, PhoneError, PhoneStore, new_change_id  # ty: ignore[import-not-found]
 from ...phone_store import store_for as phone_store_for  # ty: ignore[import-not-found]
+from . import pulse_store as store
+from .proposal_calendar import _on_phone as _on_phone
+from .proposal_calendar import _parsed as _parsed
+from .proposal_calendar import _span as _span
+from .proposal_calendar import _when as _when
+from .proposal_calendar import _words as _words
+from .proposal_calendar import _zone as _zone
+from .proposal_calendar import expires_at as expires_at
+from .proposal_calendar import memory_title as memory_title
+from .proposal_calendar import phone_home as phone_home
 
 logger = logging.getLogger(__name__)
 
@@ -48,15 +56,20 @@ WAITING, APPROVED, DISMISSED, EXPIRED = "waiting", "approved", "dismissed", "exp
 
 PROPOSED = "Suggested, not added: the user gets an Add button for it. Say you suggested it; don't say it's done."
 TURN_CAP = "That's the most suggestions a Pulse turn makes: mention anything else worth adding in your message."
-DAILY_CAP = "Pulse has made today's suggestions: mention it in your message, and the user can add it."
+DAILY_CAP = (
+    "Pulse has made today's suggestions: mention it in your message, and the user can add it."
+)
 PAST = "That time has passed, so there's nothing to suggest."
 # The change's reason on the phone's card, and Undo's.
 REASON = "Pulse suggested it, and you tapped Add."
 UNDO_REASON = "You tapped Undo on Pulse's suggestion."
 # Why? on a suggestion's card, by its turn's kind.
-WHY = {"report": "Pulse suggested this in its report.", "followup": "Pulse suggested this in a follow-up.",
-       "brief": "Pulse suggested this in your morning brief.",
-       "moment": "Pulse suggested this with something it held for a place."}
+WHY = {
+    "report": "Pulse suggested this in its report.",
+    "followup": "Pulse suggested this in a follow-up.",
+    "brief": "Pulse suggested this in your morning brief.",
+    "moment": "Pulse suggested this with something it held for a place.",
+}
 
 
 class ProposalError(Exception):
@@ -75,7 +88,9 @@ def day_from(now: float) -> float:
     return now - now % 86400.0
 
 
-def propose(pulse_store: store.PulseStore, attempt: dict, args: Any, *, profile: str, now: float) -> str:
+def propose(
+    pulse_store: store.PulseStore, attempt: dict, args: Any, *, profile: str, now: float
+) -> str:
     """Keeps an add a Pulse turn asked for as a suggestion, checked as the
     calendar tool's write checks it, and says what the hook answers the
     model: a change that fails the checks gets the tool's own error, so the
@@ -94,13 +109,27 @@ def propose(pulse_store: store.PulseStore, attempt: dict, args: Any, *, profile:
     expires = expires_at(checked, now)
     if expires <= now:
         return PAST
-    added = pulse_store.add_proposal({
-        "attempt_id": attempt["attempt_id"], "kind": checked["kind"], "fields": checked["fields"],
-        "device": checked["device_id"], "profile": profile, "line": line(checked), "created_at": now,
-        "expires_at": expires}, per_turn=MAX_PER_TURN, per_day=DAILY, day_from=day_from(now))
+    added = pulse_store.add_proposal(
+        {
+            "attempt_id": attempt["attempt_id"],
+            "kind": checked["kind"],
+            "fields": checked["fields"],
+            "device": checked["device_id"],
+            "profile": profile,
+            "line": line(checked),
+            "created_at": now,
+            "expires_at": expires,
+        },
+        per_turn=MAX_PER_TURN,
+        per_day=DAILY,
+        day_from=day_from(now),
+    )
     if added is None:  # another call on this turn got there first
-        return TURN_CAP if pulse_store.proposal_counts(attempt["attempt_id"], day_from(now))[0] >= MAX_PER_TURN \
+        return (
+            TURN_CAP
+            if pulse_store.proposal_counts(attempt["attempt_id"], day_from(now))[0] >= MAX_PER_TURN
             else DAILY_CAP
+        )
     return PROPOSED
 
 
@@ -122,80 +151,12 @@ def line(checked: dict) -> str:
     return f"Add to {where}: {title}" + (f", {when}" if when else "")
 
 
-def _parsed(value: Any, zone: Any = None) -> Optional[date | datetime]:
-    """A field's date, or its time (in ``zone`` when that's known). The
-    fields are the phone store's, so a time has its offset ("Z" is
-    "+00:00" by then)."""
-    if not isinstance(value, str):
-        return None
-    try:
-        moment = date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if zone is not None and isinstance(moment, datetime) and moment.tzinfo is not None:
-        return moment.astimezone(zone)
-    return moment
-
-
-def _when(moment: Optional[date | datetime]) -> str:
-    if isinstance(moment, datetime):
-        return moment.strftime("%a %d %b, %H:%M")
-    return moment.strftime("%a %d %b") if moment is not None else ""
-
-
-def _span(begins: Optional[date | datetime], ends: Optional[date | datetime]) -> str:
-    if begins is None:
-        return ""
-    if ends is None or ends == begins:
-        return _when(begins)
-    if isinstance(begins, datetime) and isinstance(ends, datetime) and ends.date() == begins.date():
-        return f"{_when(begins)} to {ends:%H:%M}"
-    return f"{_when(begins)} to {_when(ends)}"
-
-
-def expires_at(checked: dict, now: float) -> float:
-    """When a suggestion runs out: when its event starts or its reminder is
-    due (a day's, at the end of that day in the phone's time zone), or after
-    KEEP_S, whichever comes first."""
-    fields = checked["fields"]
-    moment = _parsed(fields.get("start") if checked["kind"] == "add_event" else fields.get("due"))
-    zone = _zone(checked.get("time_zone"))
-    if isinstance(moment, datetime):
-        at = (moment if moment.tzinfo else moment.replace(tzinfo=zone)).timestamp()
-    elif isinstance(moment, date):
-        at = datetime.combine(moment + timedelta(days=1), clock(), zone).timestamp()
-    else:
-        return now + KEEP_S
-    return min(now + KEEP_S, at)
-
-
-def _zone(name: Any, unknown: Any = timezone.utc) -> Any:
-    """The phone's time zone, or ``unknown`` when it names none this host
-    knows (phone_tool._zone, which is always UTC then)."""
-    try:
-        from zoneinfo import ZoneInfo
-
-        return ZoneInfo(name) if isinstance(name, str) and name else unknown
-    except Exception:  # noqa: BLE001 — a zone this host doesn't know
-        return unknown
-
-
 def profile_name(home: Path) -> str:
     """The Hermes profile a home belongs to: "default" for the root, else its folder's name."""
     home = Path(home)
     return home.name if home.parent.name == "profiles" else "default"
 
 
-def phone_home(home: Path, profile: str) -> Optional[Path]:
-    """The Hermes home whose phone store a suggestion goes to: Pulse's own,
-    or a profile beside it (pulse_report.profile_homes)."""
-    home = Path(home)
-    if profile in ("", profile_name(home)):
-        return home
-    return next((path for name, path in report.profile_homes(home) if name == profile), None)
-
-
-# From memory ------------------------------------------------------------------
 #
 # A turn's add_event or add_reminder was the only way a suggestion was made,
 # and on Eric's host none ever was in six weeks: the model never called the
@@ -212,21 +173,49 @@ MEMORY_LEAD_S = 1800.0
 # What the user said they'd do, as a reminder's title: "The user will check
 # the post by tomorrow" is "Check the post by tomorrow". Anything else is left
 # out rather than titled badly.
-_DOER = re.compile(r"^(?:the user|user)\s+(?:will|needs to|has to|must|wants to|plans to|is going to|intends to)\s+"
-                   r"(?P<rest>.+)$", re.IGNORECASE)
+_DOER = re.compile(
+    r"^(?:the user|user)\s+(?:will|needs to|has to|must|wants to|plans to|is going to|intends to)\s+"
+    r"(?P<rest>.+)$",
+    re.IGNORECASE,
+)
 # Already on the phone or asked for: Hermes set it, or a reminder was asked
 # of Hermes, whose own tool adds it.
-_ALREADY = re.compile(r"\b(?:reminder|calendar|event|alarm)s?\b.*\b(?:set|added|created|scheduled)\b|"
-                      r"\b(?:set|added|created|scheduled)\b.*\b(?:reminder|calendar|event|alarm)s?\b|"
-                      # The user said they'd put it in themselves: "I'll add it to my calendar".
-                      r"\b(?:add|adds|adding|put|puts|putting|schedule|schedules|scheduling|set|sets|setting)\b"
-                      r".*\b(?:reminder|calendar|alarm)s?\b|\badd(?:s|ing)? an? event\b|"
-                      r"\b(?:in|on|to|into) (?:my|their|his|her|the user's) (?:calendar|reminders|events)\b|"
-                      r"\breminded\b|\bremind (?:me|them|the user)\b|\bwants a reminder\b|\basked for a reminder\b",
-                      re.IGNORECASE)
+_ALREADY = re.compile(
+    r"\b(?:reminder|calendar|event|alarm)s?\b.*\b(?:set|added|created|scheduled)\b|"
+    r"\b(?:set|added|created|scheduled)\b.*\b(?:reminder|calendar|event|alarm)s?\b|"
+    # The user said they'd put it in themselves: "I'll add it to my calendar".
+    r"\b(?:add|adds|adding|put|puts|putting|schedule|schedules|scheduling|set|sets|setting)\b"
+    r".*\b(?:reminder|calendar|alarm)s?\b|\badd(?:s|ing)? an? event\b|"
+    r"\b(?:in|on|to|into) (?:my|their|his|her|the user's) (?:calendar|reminders|events)\b|"
+    r"\breminded\b|\bremind (?:me|them|the user)\b|\bwants a reminder\b|\basked for a reminder\b",
+    re.IGNORECASE,
+)
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]{3,}")
-_STOP = frozenset({"will", "with", "that", "this", "their", "they", "from", "about", "after", "before", "today",
-                   "tomorrow", "tonight", "week", "weekend", "user", "into", "have", "when", "what", "then"})
+_STOP = frozenset(
+    {
+        "will",
+        "with",
+        "that",
+        "this",
+        "their",
+        "they",
+        "from",
+        "about",
+        "after",
+        "before",
+        "today",
+        "tomorrow",
+        "tonight",
+        "week",
+        "weekend",
+        "user",
+        "into",
+        "have",
+        "when",
+        "what",
+        "then",
+    }
+)
 # A phone that refused one (it shares no reminders, say) is asked again
 # after this, not every tick.
 MEMORY_RETRY_S = 3600.0
@@ -234,43 +223,9 @@ _REFUSED: dict[str, float] = {}
 MEMORY_WHY = "You said it in a chat, and nothing on your phone has it yet."
 
 
-def memory_title(text: Any) -> str:
-    """A reminder's title from a memory item's words, "" when they aren't
-    "the user will ..."."""
-    found = _DOER.match(" ".join(str(text or "").split()))
-    if not found:
-        return ""
-    rest = found.group("rest").rstrip(" .")
-    return (rest[:1].upper() + rest[1:])[:120] if rest else ""
-
-
-def _words(text: Any) -> set[str]:
-    return {word for word in _WORD.findall(str(text or "").lower()) if word not in _STOP}
-
-
-def _on_phone(phone: PhoneStore, title: str, due_at: float) -> bool:
-    """Whether an open reminder or an entry near ``due_at`` shares the
-    title's words: the user has it already."""
-    wanted = _words(title)
-    if not wanted:
-        return True
-    near = lambda words: len(wanted & words) >= min(2, len(wanted))
-    with phone.reader("reminders") as opened:
-        if opened is not None:
-            db, device = opened
-            found, _ = phone.reminders(db, device["id"], limit=200)
-            if any(near(_words(item.get("title"))) for item in found):
-                return True
-    with phone.reader("events") as opened:
-        if opened is not None:
-            db, device = opened
-            found, _ = phone.events(db, device["id"], int(due_at - 86400 * 1.5), int(due_at + 86400 * 1.5), limit=200)
-            if any(near(_words(event.get("title"))) for event in found):
-                return True
-    return False
-
-
-def from_memory(pulse_store: store.PulseStore, home: Path, now: float, zone: Any = timezone.utc) -> list[int]:
+def from_memory(
+    pulse_store: store.PulseStore, home: Path, now: float, zone: Any = UTC
+) -> list[int]:
     """Suggests a reminder for what the user said they'd do by a time, as
     memory kept it (an explicit commitment, said in the last two days, due
     at least half an hour off), when the phone shares reminders and has
@@ -292,25 +247,34 @@ def from_memory(pulse_store: store.PulseStore, home: Path, now: float, zone: Any
         # A date is due through the end of its day.
         ends_at = None if due_at is None else float(due_at) + (0 if "T" in due else 86400)
         refused = f"{home}:{item.get('id')}"
-        if (not item.get("explicit") or ends_at is None or ends_at < now + MEMORY_LEAD_S
-                or _REFUSED.get(refused, 0) > now
-                or float(item.get("mentioned_at") or 0) < now - MEMORY_FRESH_S
-                or _ALREADY.search(str(item.get("text") or "")) or _ALREADY.search(str(item.get("evidence") or ""))):
+        if (
+            not item.get("explicit")
+            or ends_at is None
+            or ends_at < now + MEMORY_LEAD_S
+            or _REFUSED.get(refused, 0) > now
+            or float(item.get("mentioned_at") or 0) < now - MEMORY_FRESH_S
+            or _ALREADY.search(str(item.get("text") or ""))
+            or _ALREADY.search(str(item.get("evidence") or ""))
+        ):
             continue
         attempt_id = f"{MEMORY_PREFIX}{item['id']}"
         turn, day = pulse_store.proposal_counts(attempt_id, day_from(now))
         if turn or day >= DAILY:
             continue
         title = memory_title(item.get("text"))
-        if not title or not due:
+        if not title or not due or due_at is None:
             continue
         try:
             if _on_phone(phone, title, float(due_at)):
                 continue
             # Memory's due is local to ``zone``: the phone takes it with its offset.
-            args = {"action": "add_reminder", "title": title,
-                    "due": datetime.fromtimestamp(float(due_at), zone).isoformat(timespec="minutes")
-                    if "T" in due else due[:10]}
+            args = {
+                "action": "add_reminder",
+                "title": title,
+                "due": datetime.fromtimestamp(float(due_at), zone).isoformat(timespec="minutes")
+                if "T" in due
+                else due[:10],
+            }
             if "T" not in due:
                 args["due_all_day"] = True
             checked = phone_tool.proposed_add(args, store=phone)
@@ -320,24 +284,42 @@ def from_memory(pulse_store: store.PulseStore, home: Path, now: float, zone: Any
         expires = expires_at(checked, now)
         if expires <= now:
             continue
-        proposal_id = pulse_store.add_proposal({
-            "attempt_id": attempt_id, "kind": checked["kind"], "fields": checked["fields"],
-            "device": checked["device_id"], "profile": profile, "line": line(checked), "created_at": now,
-            "expires_at": expires}, per_turn=1, per_day=DAILY, day_from=day_from(now))
+        proposal_id = pulse_store.add_proposal(
+            {
+                "attempt_id": attempt_id,
+                "kind": checked["kind"],
+                "fields": checked["fields"],
+                "device": checked["device_id"],
+                "profile": profile,
+                "line": line(checked),
+                "created_at": now,
+                "expires_at": expires,
+            },
+            per_turn=1,
+            per_day=DAILY,
+            day_from=day_from(now),
+        )
         if proposal_id is None:
             continue
         evidence = " ".join(str(item.get("evidence") or "").split())[:200]
         why = MEMORY_WHY + (f' You said: "{evidence}"' if evidence else "")
-        card = pulse_store.add_proposal_card(proposal_id, {
-            "kind": PROPOSAL, "level": "screen", "title": line(checked), "why": why,
-            "profile": str(item.get("profile") or ""), "chat_id": str(item.get("chat_id") or ""),
-            "created_at": now, "proposal": proposal_id})
+        card = pulse_store.add_proposal_card(
+            proposal_id,
+            {
+                "kind": PROPOSAL,
+                "level": "screen",
+                "title": line(checked),
+                "why": why,
+                "profile": str(item.get("profile") or ""),
+                "chat_id": str(item.get("chat_id") or ""),
+                "created_at": now,
+                "proposal": proposal_id,
+            },
+        )
         if card:
             made.append(int(card))
     return made
 
-
-# Cards ------------------------------------------------------------------------
 
 def settle(pulse_store: store.PulseStore, home: Path, now: float) -> None:
     """Each suggestion whose turn's message is in becomes its card; those of
@@ -349,20 +331,31 @@ def settle(pulse_store: store.PulseStore, home: Path, now: float) -> None:
         if attempt is None or attempt["state"] in (store.REFUSED, store.NOT_ADMITTED, store.FAILED):
             ended.append(proposal["attempt_id"])
         elif attempt["state"] == store.DELIVERED and proposal["expires_at"] > now:
-            pulse_store.add_proposal_card(proposal["id"], card_row(pulse_store, proposal, attempt, now))
+            pulse_store.add_proposal_card(
+                proposal["id"], card_row(pulse_store, proposal, attempt, now)
+            )
     pulse_store.expire_proposals(now, attempts=sorted(set(ended)))
     pulse_store.prune_proposals(now - PRUNE_S)
 
 
-def card_row(pulse_store: store.PulseStore, proposal: dict, attempt: dict, now: float) -> dict[str, Any]:
+def card_row(
+    pulse_store: store.PulseStore, proposal: dict, attempt: dict, now: float
+) -> dict[str, Any]:
     """A suggestion's card: on the screen, never pushed (its turn's message
     was), saying what its turn looked up first, as that turn's cards do."""
     from . import pulse_learning as learning
 
-    return {"kind": PROPOSAL, "level": "screen", "title": proposal["line"], "why": WHY.get(attempt["kind"], ""),
-            "chat_id": attempt["session_key"], "chat_title": pulse_store.get("home_title") or "Pulse",
-            "created_at": now, "looked": learning.looked_json(store.looked_labels(attempt.get("looked"))),
-            "proposal": proposal["id"]}
+    return {
+        "kind": PROPOSAL,
+        "level": "screen",
+        "title": proposal["line"],
+        "why": WHY.get(attempt["kind"], ""),
+        "chat_id": attempt["session_key"],
+        "chat_title": pulse_store.get("home_title") or "Pulse",
+        "created_at": now,
+        "looked": learning.looked_json(store.looked_labels(attempt.get("looked"))),
+        "proposal": proposal["id"],
+    }
 
 
 def entry(proposal: dict, home: Path, now: float) -> dict[str, Any]:
@@ -372,8 +365,13 @@ def entry(proposal: dict, home: Path, now: float) -> dict[str, Any]:
     Undo), with the change's id once it's asked for, which the app that
     tapped Add applies without the phone's own card."""
     state, note = _state(proposal, home, now)
-    answer: dict[str, Any] = {"id": proposal["id"], "kind": proposal["kind"], "line": proposal["line"],
-                              "state": state, "expires_at": proposal["expires_at"]}
+    answer: dict[str, Any] = {
+        "id": proposal["id"],
+        "kind": proposal["kind"],
+        "line": proposal["line"],
+        "state": state,
+        "expires_at": proposal["expires_at"],
+    }
     if note:
         answer["note"] = note
     for key in ("change_id", "undo_id"):
@@ -382,8 +380,15 @@ def entry(proposal: dict, home: Path, now: float) -> dict[str, Any]:
     return answer
 
 
-_OUTCOMES = {"pending": "adding", "applied": "added", "edited": "changed", "dismissed": "not_added",
-             "failed": "failed", "expired": "expired", "lost": "failed"}
+_OUTCOMES = {
+    "pending": "adding",
+    "applied": "added",
+    "edited": "changed",
+    "dismissed": "not_added",
+    "failed": "failed",
+    "expired": "expired",
+    "lost": "failed",
+}
 
 
 def _state(proposal: dict, home: Path, now: float) -> tuple[str, str]:
@@ -401,6 +406,7 @@ def _state(proposal: dict, home: Path, now: float) -> tuple[str, str]:
         if (proposal["decided_at"] or 0) >= now - STALE_S:
             return "adding", ""
         return ("expired" if proposal["expires_at"] <= now else WAITING), ""
+    assert phone is not None
     if proposal["undo_id"] and outcome["state"] in ("applied", "edited"):
         undone = phone.change_outcome(proposal["undo_id"])
         if undone is None and (proposal["undo_at"] or 0) >= now - STALE_S:
@@ -408,18 +414,20 @@ def _state(proposal: dict, home: Path, now: float) -> tuple[str, str]:
         if undone is not None and undone["state"] in ("pending", "applied"):
             return ("removing" if undone["state"] == "pending" else "removed"), ""
     note = LOST_NOTE if outcome["state"] == "lost" else outcome["note"] or ""
-    return _OUTCOMES.get(outcome["state"], "adding"), note if outcome["state"] in ("edited", "failed", "lost") else ""
+    return _OUTCOMES.get(outcome["state"], "adding"), note if outcome["state"] in (
+        "edited",
+        "failed",
+        "lost",
+    ) else ""
 
 
-def _phone(profile: str, home: Path) -> Optional[PhoneStore]:
+def _phone(profile: str, home: Path) -> PhoneStore | None:
     """The profile's phone store, or the one another profile on this host
     shares with it (phone_store.store_for), as Pulse read it."""
     path = phone_home(home, profile)
     phone = phone_store_for(path)[0] if path is not None else None
     return phone if phone is not None and phone.exists() else None
 
-
-# One tap -------------------------------------------------------------------------
 
 def add(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float) -> dict[str, Any]:
     """Add on a suggestion's card: approves it, once (a second tap, a retry
@@ -431,33 +439,56 @@ def add(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float)
     # asking again for one never written uses that id, and the phone store
     # keeps one change per id.
     change_id = proposal["change_id"] or new_change_id()
-    if not pulse_store.swap_proposal(proposal["id"], {"state": proposal["state"], "decided_at": proposal["decided_at"]},
-                                     state=APPROVED, change_id=change_id, decided_at=now):
+    if not pulse_store.swap_proposal(
+        proposal["id"],
+        {"state": proposal["state"], "decided_at": proposal["decided_at"]},
+        state=APPROVED,
+        change_id=change_id,
+        decided_at=now,
+    ):
         raise ProposalError(_taken(pulse_store, proposal["id"]))
     path = phone_home(home, proposal["profile"])
     try:
         if path is None:
             raise PhoneError("nothing_shared", "The Hermes profile this suggestion was for is gone")
-        change = phone_store_for(path)[0].add_change(proposal["kind"], proposal["fields"], None, reason=REASON,
-                                             session_title=pulse_store.get("home_title") or "Pulse",
-                                             device=proposal["device"], ask=True, change_id=change_id)
+        change = phone_store_for(path)[0].add_change(
+            proposal["kind"],
+            proposal["fields"],
+            None,
+            reason=REASON,
+            session_title=pulse_store.get("home_title") or "Pulse",
+            device=proposal["device"],
+            ask=True,
+            change_id=change_id,
+        )
     except PhoneError as error:
-        pulse_store.swap_proposal(proposal["id"], {"state": APPROVED, "decided_at": now}, state=WAITING,
-                                  change_id="", decided_at=None)
+        pulse_store.swap_proposal(
+            proposal["id"],
+            {"state": APPROVED, "decided_at": now},
+            state=WAITING,
+            change_id="",
+            decided_at=None,
+        )
         raise ProposalError(error.code, str(error)) from None
     pulse_store.swap_proposal(proposal["id"], {"change_id": change_id}, asked_at=now)
     phone_tool.nudge(change, proposal["profile"] or "default")
-    return entry(pulse_store.proposal(proposal["id"]), home, now)
+    return entry(cast(dict, pulse_store.proposal(proposal["id"])), home, now)
 
 
-def dismiss(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float) -> dict[str, Any]:
+def dismiss(
+    pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float
+) -> dict[str, Any]:
     """Not now on a suggestion's card: it won't be added, and its card goes."""
     proposal = _open(pulse_store, proposal_id, home, now)
-    if not pulse_store.swap_proposal(proposal["id"], {"state": proposal["state"], "decided_at": proposal["decided_at"]},
-                                     state=DISMISSED, decided_at=now):
+    if not pulse_store.swap_proposal(
+        proposal["id"],
+        {"state": proposal["state"], "decided_at": proposal["decided_at"]},
+        state=DISMISSED,
+        decided_at=now,
+    ):
         raise ProposalError(_taken(pulse_store, proposal["id"]))
     pulse_store.dismiss_card(proposal["card_id"], True, now)
-    return entry(pulse_store.proposal(proposal["id"]), home, now)
+    return entry(cast(dict, pulse_store.proposal(proposal["id"])), home, now)
 
 
 def undo(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float) -> dict[str, Any]:
@@ -469,16 +500,22 @@ def undo(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float
     proposal = pulse_store.proposal(proposal_id)
     if proposal is None:
         raise ProposalError("not_found")
-    phone = _phone(proposal["profile"], home) if proposal["state"] == APPROVED and proposal["change_id"] else None
+    phone = (
+        _phone(proposal["profile"], home)
+        if proposal["state"] == APPROVED and proposal["change_id"]
+        else None
+    )
     outcome = phone.change_outcome(proposal["change_id"]) if phone is not None else None
     if outcome is None or outcome["state"] not in ("applied", "edited") or not outcome["item_id"]:
         raise ProposalError("not_added")
+    assert phone is not None
     # The delete's id is taken before the phone store is asked, as Add's is.
     undo_id = proposal["undo_id"]
     if undo_id:
         undone = phone.change_outcome(undo_id)
-        if (undone is None and (proposal["undo_at"] or 0) >= now - STALE_S) \
-                or (undone is not None and undone["state"] in ("pending", "applied")):
+        if (undone is None and (proposal["undo_at"] or 0) >= now - STALE_S) or (
+            undone is not None and undone["state"] in ("pending", "applied")
+        ):
             raise ProposalError("already_undone")
         if undone is not None:  # that delete didn't happen: a new one
             undo_id = ""
@@ -488,15 +525,23 @@ def undo(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float
         raise ProposalError("already_undone")
     event = proposal["kind"] == "add_event"
     try:
-        change = phone.add_change("delete_event" if event else "delete_reminder", None,
-                                  {"event_id" if event else "reminder_id": outcome["item_id"]}, reason=UNDO_REASON,
-                                  session_title=pulse_store.get("home_title") or "Pulse", device=proposal["device"],
-                                  ask=True, change_id=undo_id)
+        change = phone.add_change(
+            "delete_event" if event else "delete_reminder",
+            None,
+            {"event_id" if event else "reminder_id": outcome["item_id"]},
+            reason=UNDO_REASON,
+            session_title=pulse_store.get("home_title") or "Pulse",
+            device=proposal["device"],
+            ask=True,
+            change_id=undo_id,
+        )
     except PhoneError as error:
-        pulse_store.swap_proposal(proposal["id"], {"undo_id": undo_id, "undo_at": now}, **was)  # tap again
+        pulse_store.swap_proposal(
+            proposal["id"], {"undo_id": undo_id, "undo_at": now}, **was
+        )  # tap again
         raise ProposalError(error.code, str(error)) from None
     phone_tool.nudge(change, proposal["profile"] or "default")
-    return entry(pulse_store.proposal(proposal["id"]), home, now)
+    return entry(cast(dict, pulse_store.proposal(proposal["id"])), home, now)
 
 
 def _open(pulse_store: store.PulseStore, proposal_id: Any, home: Path, now: float) -> dict:
@@ -529,4 +574,6 @@ def _taken(pulse_store: store.PulseStore, proposal_id: int) -> str:
     """Why a suggestion that moved meanwhile can't move now."""
     proposal = pulse_store.proposal(proposal_id)
     state = proposal["state"] if proposal else ""
-    return {APPROVED: "already_added", DISMISSED: DISMISSED, EXPIRED: EXPIRED}.get(state, "not_found")
+    return {APPROVED: "already_added", DISMISSED: DISMISSED, EXPIRED: EXPIRED}.get(
+        state, "not_found"
+    )
