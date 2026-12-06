@@ -32,7 +32,7 @@ from typing import Any, Optional, Sequence
 
 from . import pulse_hermes as hermes
 from . import pulse_ledger as ledger
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 ACTIONS = ("reminder", "event", "job", "message")
 MAX_CLAIMS = 6  # a chunk's

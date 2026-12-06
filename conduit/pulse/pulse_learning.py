@@ -49,7 +49,7 @@ from . import pulse_dates as dates
 from . import pulse_hours as hours
 from . import pulse_picks as picks
 from . import pulse_prefs as prefs
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 LEVELS = prefs.LEVELS
 # The kinds whose level the user sets: follow-ups, deadlines from the

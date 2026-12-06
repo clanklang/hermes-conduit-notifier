@@ -29,7 +29,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Optional
 
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 # How long `enabled` is trusted before the store is read again: this runs on
 # every tool call in every process.

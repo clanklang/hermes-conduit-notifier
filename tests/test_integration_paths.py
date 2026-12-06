@@ -317,6 +317,7 @@ def test_calls_store_keeps_public_names_of_its_parts(name: str) -> None:
         "pulse_quiet",
         "pulse_report",
         "pulse_spots",
+        "pulse_store",
         "pulse_tools",
     ],
 )

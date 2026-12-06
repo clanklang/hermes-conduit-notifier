@@ -35,7 +35,7 @@ from . import pulse_learning as learning
 from . import pulse_ledger as ledger
 from . import pulse_memory
 from . import pulse_quiet as quiet
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 # The report's own kinds, then the ones Pulse memory remembers, so a line
 # drawn from a remembered item keeps its kind and its rating counts there.

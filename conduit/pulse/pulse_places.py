@@ -71,7 +71,7 @@ from . import pulse_learning as learning
 from . import pulse_memory as memory
 from . import pulse_quiet as quiet
 from . import pulse_report as report
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 

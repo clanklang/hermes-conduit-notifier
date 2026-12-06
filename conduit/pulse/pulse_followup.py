@@ -58,7 +58,7 @@ from . import pulse_ledger as ledger
 from . import pulse_prefs as prefs
 from . import pulse_report as report
 from ... import reply_sources  # ty: ignore[import-not-found]
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 

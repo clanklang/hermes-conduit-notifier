@@ -55,7 +55,7 @@ from . import pulse_push as push
 from . import pulse_quiet as quiet
 from . import pulse_report as report
 from . import pulse_spots as spots
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 
