@@ -25,7 +25,7 @@ from . import pulse_ledger as ledger
 from . import pulse_picks as picks
 from . import pulse_places as places
 from . import pulse_report as report
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 BRIEF = "brief"
 DEFAULT_TIME = "07:00"

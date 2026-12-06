@@ -58,7 +58,7 @@ from . import pulse_claims
 from . import pulse_dates
 from . import pulse_hermes as hermes
 from . import pulse_ledger as ledger
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 

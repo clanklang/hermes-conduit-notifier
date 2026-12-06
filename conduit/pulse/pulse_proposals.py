@@ -22,7 +22,7 @@ from typing import Any, Optional
 
 from ... import phone_tool  # ty: ignore[import-not-found]
 from . import pulse_report as report
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 from ...phone_store import LOST_NOTE, PhoneError, PhoneStore, new_change_id  # ty: ignore[import-not-found]
 from ...phone_store import store_for as phone_store_for  # ty: ignore[import-not-found]
 

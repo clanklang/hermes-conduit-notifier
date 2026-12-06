@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import pulse_hermes as hermes
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 

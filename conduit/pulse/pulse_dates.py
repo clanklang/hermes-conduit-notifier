@@ -33,7 +33,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Collection, Optional, Sequence
 
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 

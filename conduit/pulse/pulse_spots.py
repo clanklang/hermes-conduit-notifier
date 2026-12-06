@@ -58,7 +58,7 @@ from typing import Any, Optional, Sequence
 
 from . import pulse_followup as followup
 from . import pulse_places as places
-from ... import pulse_store as store  # ty: ignore[import-not-found]
+from . import pulse_store as store
 
 logger = logging.getLogger(__name__)
 
