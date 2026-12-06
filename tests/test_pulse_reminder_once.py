@@ -121,6 +121,19 @@ def card_for(live, ref, *, created_at, **more):
     return card_id
 
 
+def test_phone_reminder_cooldown_leaves_other_refs_alone(live):
+    now = time.time()
+    phone = "reminder:r_lock"
+    next_step = "after:event:e_dentist"
+    for ref in (phone, next_step):
+        card_for(live, ref, created_at=now - 3600)
+
+    recent, away = candidates.reminders_raised(live.store, [phone, next_step], now)
+
+    assert recent == {phone: now - 3600}
+    assert not away
+
+
 def decided(live, now, ref="reminder:r_lock"):
     rows = [candidate(kind="reminder", ref=ref, value=5), candidate(kind="reminder", ref="reminder:r_other", value=5)]
     candidates.decide(live.store, rows, now=now)
