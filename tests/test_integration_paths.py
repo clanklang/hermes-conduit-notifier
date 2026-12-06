@@ -106,7 +106,9 @@ def test_card_schema_path_reload_reads_updated_definition(tmp_path: Path) -> Non
     assert initial.normalize_cards(cards) == cards
 
 
-def test_presentation_imports_share_existing_version_one_state(tmp_path: Path) -> None:
+def test_presentation_imports_share_existing_version_one_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     legacy = importlib.import_module("conduit_push.present_store")
     packaged = importlib.import_module("conduit_push.conduit.presentation.store")
     spec = importlib.util.spec_from_file_location(
@@ -114,9 +116,11 @@ def test_presentation_imports_share_existing_version_one_state(tmp_path: Path) -
     )
     assert spec is not None and spec.loader is not None
     dashboard: Any = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, dashboard)
     spec.loader.exec_module(dashboard)
 
     assert legacy is packaged
+    assert sys.modules[spec.name] is dashboard
     assert dashboard.PresentStore is not legacy.PresentStore
     assert dashboard.VERSION == legacy.VERSION == 1
 

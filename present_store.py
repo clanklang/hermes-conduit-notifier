@@ -46,7 +46,7 @@ else:
             if _module_name == _name or _module_name.startswith(f"{_name}."):
                 sys.modules.pop(_module_name, None)
 
-if getattr(sys.modules.get(__name__), "__dict__", None) is globals():
+if __package__ and getattr(sys.modules.get(__name__), "__dict__", None) is globals():
     sys.modules[__name__] = _store
 
 
