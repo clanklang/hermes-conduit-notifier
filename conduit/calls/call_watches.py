@@ -88,9 +88,6 @@ _thread_lock = threading.Lock()
 _setup_thread_lock = threading.Lock()
 
 
-# --- Registration --------------------------------------------------------------
-
-
 def register(ctx: Any, *, is_child: Callable[[Any], bool] = lambda _: False) -> None:
     """Registers both tools, if this Hermes supports plugin tools. A Hermes
     that refuses them keeps everything else working."""
@@ -170,9 +167,6 @@ def _clock() -> float:
 
 def _store() -> WatchStore:
     return WatchStore(get_hermes_home(), clock=_clock)
-
-
-# --- Setting watches up ----------------------------------------------------------
 
 
 class JobsUnavailable(Exception):
@@ -679,12 +673,6 @@ def _what_of(job: dict[str, Any], config: dict[str, Any] | None) -> str:
         if name.casefold().startswith(NAME_PREFIX.casefold())
         else name
     )
-
-
-# --- Reporting from a run -------------------------------------------------------------
-
-
-# --- Storage ---------------------------------------------------------------------------
 
 
 def _answer(**fields: Any) -> str:
