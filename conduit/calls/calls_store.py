@@ -45,6 +45,7 @@ imports nothing outside the calls store's own modules.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -52,16 +53,17 @@ import secrets
 import threading
 import time
 import unicodedata
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 
 try:
     import fcntl
 except ImportError:  # Windows
     fcntl = None  # type: ignore[assignment]
 try:
-    import msvcrt
+    msvcrt: Any = importlib.import_module("msvcrt")
 except ImportError:  # everything but Windows
     msvcrt = None  # type: ignore[assignment]
 
@@ -94,7 +96,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "avoid_places": [],
     "avoid_unknown_place": False,
 }
-BOOL_SETTINGS = ("enabled", "when_asked", "decides", "alerts", "quiet_at_screen", "avoid_unknown_place")
+BOOL_SETTINGS = (
+    "enabled",
+    "when_asked",
+    "decides",
+    "alerts",
+    "quiet_at_screen",
+    "avoid_unknown_place",
+)
 MAX_AVOID_PLACES = 20
 _PLACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
 MAX_RULES_CHARS = 500
@@ -173,7 +182,9 @@ MAX_WAITING_COMMAND_CHARS = 600
 MAX_WAITING_ANSWER_CHARS = 2000
 # A kept answer: a multi-select's JSON list of choices can outgrow the
 # words' limit, and a cut list would reach Hermes as broken JSON.
-MAX_WAITING_KEPT_ANSWER_CHARS = MAX_WAITING_ANSWER_CHARS + MAX_WAITING_CHOICES * (2 * MAX_WAITING_CHOICE_CHARS + 4)
+MAX_WAITING_KEPT_ANSWER_CHARS = MAX_WAITING_ANSWER_CHARS + MAX_WAITING_CHOICES * (
+    2 * MAX_WAITING_CHOICE_CHARS + 4
+)
 APPROVAL_CHOICES = ("once", "deny")
 # How a call's answer to an approval fared, so the call says so: sent (on
 # its way), claimed (the agent's process is passing it on), resolved (Hermes
@@ -212,19 +223,74 @@ APPROVAL_DELIVERY_WAIT_S = 10.0
 RECOMMENDED_LABEL = "(Recommended)"
 # Words a spoken answer is read with, as Conduit reads them
 # (HermesCallWaiting.pickedChoices): the two move together.
-_NEGATIONS = frozenset({"not", "no", "don", "dont", "never", "without", "except", "neither", "nor", "instead"})
+_NEGATIONS = frozenset(
+    {"not", "no", "don", "dont", "never", "without", "except", "neither", "nor", "instead"}
+)
 _NUMBER_WORDS = {
-    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
-    "ninth": 9, "tenth": 10,
-    "1st": 1, "2nd": 2, "3rd": 3, "4th": 4, "5th": 5, "6th": 6, "7th": 7, "8th": 8, "9th": 9, "10th": 10,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+    "1st": 1,
+    "2nd": 2,
+    "3rd": 3,
+    "4th": 4,
+    "5th": 5,
+    "6th": 6,
+    "7th": 7,
+    "8th": 8,
+    "9th": 9,
+    "10th": 10,
 }
 # Words that may stand around choice numbers ("option 2, please").
-_NUMBER_FILLER = frozenset({"the", "a", "an", "and", "or", "option", "options", "choice", "choices", "number",
-                            "numbers", "please", "pick", "choose", "go", "with", "take", "i", "ll", "d", "want",
-                            "that", "this", "both"})
+_NUMBER_FILLER = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "option",
+        "options",
+        "choice",
+        "choices",
+        "number",
+        "numbers",
+        "please",
+        "pick",
+        "choose",
+        "go",
+        "with",
+        "take",
+        "i",
+        "ll",
+        "d",
+        "want",
+        "that",
+        "this",
+        "both",
+    }
+)
 # The words after which "one" is still a number ("option one").
-_ONE_LEADS = frozenset({"option", "choice", "number", "and", "or", "with", "take", "pick", "choose"})
+_ONE_LEADS = frozenset(
+    {"option", "choice", "number", "and", "or", "with", "take", "pick", "choose"}
+)
 # A spoken request for Hermes to say more before the user chooses: sent as
 # the answer, so Hermes explains and asks again.
 ASKS_FIRST_LEAD = "Before I choose:"
@@ -234,79 +300,574 @@ ASKS_FIRST_LEAD = "Before I choose:"
 # What the call says back for one left blank.
 SKIPPED_ANSWER = "left blank"
 # Words that leave it blank on their own ("skip", "I'll pass").
-_SKIP_WORDS = frozenset({
-    "skip", "skipped", "skipping", "pass",
-    "überspringen", "überspring", "überspringe", "überspringt", "auslassen", "weglassen", "passe",
-    "saltar", "salta", "sáltalo", "sáltala", "sáltate", "saltemos", "salto", "omitir", "omite", "omítelo", "omítela",
-    "saltarla", "saltarlo", "paso",
-    "passer", "passons", "passez", "sauter", "saute", "sautons", "sautez",
-    "lewati", "lewatkan", "lewat", "lompati", "lompat", "kosongkan",
-    "saltare", "saltala", "saltalo", "saltiamo", "passo", "passa",
-    "pomiń", "pomin", "pomijam", "pominąć", "pomińmy",
-    "pular", "pula", "pulá", "pule", "pulo", "pulamos",
-    "пропустить", "пропусти", "пропустите", "пропустим", "пропускаю", "пропуск", "пас",
-    "atla", "atlayalım", "atlıyorum", "atlayın", "geçelim", "geçiyorum",
-})
+_SKIP_WORDS = frozenset(
+    {
+        "skip",
+        "skipped",
+        "skipping",
+        "pass",
+        "überspringen",
+        "überspring",
+        "überspringe",
+        "überspringt",
+        "auslassen",
+        "weglassen",
+        "passe",
+        "saltar",
+        "salta",
+        "sáltalo",
+        "sáltala",
+        "sáltate",
+        "saltemos",
+        "salto",
+        "omitir",
+        "omite",
+        "omítelo",
+        "omítela",
+        "saltarla",
+        "saltarlo",
+        "paso",
+        "passer",
+        "passons",
+        "passez",
+        "sauter",
+        "saute",
+        "sautons",
+        "sautez",
+        "lewati",
+        "lewatkan",
+        "lewat",
+        "lompati",
+        "lompat",
+        "kosongkan",
+        "saltare",
+        "saltala",
+        "saltalo",
+        "saltiamo",
+        "passo",
+        "passa",
+        "pomiń",
+        "pomin",
+        "pomijam",
+        "pominąć",
+        "pomińmy",
+        "pular",
+        "pula",
+        "pulá",
+        "pule",
+        "pulo",
+        "pulamos",
+        "пропустить",
+        "пропусти",
+        "пропустите",
+        "пропустим",
+        "пропускаю",
+        "пропуск",
+        "пас",
+        "atla",
+        "atlayalım",
+        "atlıyorum",
+        "atlayın",
+        "geçelim",
+        "geçiyorum",
+    }
+)
 # Words that leave it blank only with a word that leaves ("leave it
 # blank"): alone, "blanco" is a colour.
-_BLANK_WORDS = frozenset({
-    "blank", "empty", "leer", "frei", "vacío", "vacía", "blanco", "vide", "blanc", "kosong", "vuoto", "vuota", "bianco",
-    "puste", "pusty", "pusta", "vazio", "vazia", "branco", "пустым", "пустой", "пустое", "пусто", "пустую", "пустая",
-    "boş",
-})
-_LEAVE_WORDS = frozenset({
-    "leave", "keep", "left", "lass", "lassen", "lasse", "lasst", "deja", "déjalo", "déjala", "dejar", "dejarlo",
-    "dejarla", "déjelo", "dejo", "laisse", "laisser", "laissez", "laissons", "biarkan", "biar", "dibiarkan", "lascia",
-    "lascialo", "lasciala", "lasciare", "lasciamo", "zostaw", "zostawić", "zostawmy", "deixa", "deixe", "deixar",
-    "deixo", "deixamos", "оставь", "оставить", "оставьте", "оставим", "оставляю", "bırak", "bırakalım", "bırakın",
-    "bırakıyorum", "geç",
-})
+_BLANK_WORDS = frozenset(
+    {
+        "blank",
+        "empty",
+        "leer",
+        "frei",
+        "vacío",
+        "vacía",
+        "blanco",
+        "vide",
+        "blanc",
+        "kosong",
+        "vuoto",
+        "vuota",
+        "bianco",
+        "puste",
+        "pusty",
+        "pusta",
+        "vazio",
+        "vazia",
+        "branco",
+        "пустым",
+        "пустой",
+        "пустое",
+        "пусто",
+        "пустую",
+        "пустая",
+        "boş",
+    }
+)
+_LEAVE_WORDS = frozenset(
+    {
+        "leave",
+        "keep",
+        "left",
+        "lass",
+        "lassen",
+        "lasse",
+        "lasst",
+        "deja",
+        "déjalo",
+        "déjala",
+        "dejar",
+        "dejarlo",
+        "dejarla",
+        "déjelo",
+        "dejo",
+        "laisse",
+        "laisser",
+        "laissez",
+        "laissons",
+        "biarkan",
+        "biar",
+        "dibiarkan",
+        "lascia",
+        "lascialo",
+        "lasciala",
+        "lasciare",
+        "lasciamo",
+        "zostaw",
+        "zostawić",
+        "zostawmy",
+        "deixa",
+        "deixe",
+        "deixar",
+        "deixo",
+        "deixamos",
+        "оставь",
+        "оставить",
+        "оставьте",
+        "оставим",
+        "оставляю",
+        "bırak",
+        "bırakalım",
+        "bırakın",
+        "bırakıyorum",
+        "geç",
+    }
+)
 # Words that may stand around them ("skip this one, please"). Never a
 # negation: "don't skip it" is an answer.
-_SKIP_FILLER = frozenset({
-    "i", "ll", "d", "let", "lets", "s", "we", "it", "this", "that", "one", "question", "field", "please", "just",
-    "for", "now", "the", "a", "ok", "okay", "and", "then", "can", "you", "on", "go", "ahead",
-    "ich", "es", "das", "die", "den", "diese", "dieses", "diesen", "frage", "feld", "bitte", "einfach", "mal", "wir",
-    "hier", "jetzt", "erstmal", "und", "dann", "du", "sie", "lieber",
-    "lo", "la", "le", "esto", "esta", "este", "eso", "esa", "ese", "pregunta", "campo", "por", "favor", "solo", "sólo",
-    "en", "yo", "me", "mejor", "vamos", "vale", "y", "entonces", "de", "momento", "puedes", "podemos",
-    "je", "les", "l", "ça", "ca", "cette", "ce", "champ", "il", "te", "vous", "plaît", "plait", "stp", "svp",
-    "juste", "pour", "instant", "maintenant", "accord", "et", "alors", "tu", "peux", "va", "celle", "ci",
-    "aku", "saya", "ini", "itu", "pertanyaan", "kolom", "tolong", "saja", "aja", "dulu", "ya", "kita", "deh", "dong",
-    "oke", "yang",
-    "questa", "questo", "domanda", "per", "favore", "in", "io", "bene", "e", "allora", "pure",
-    "to", "tę", "pytanie", "pole", "proszę", "prosze", "po", "prostu", "ja", "dobra", "tylko", "teraz", "na", "razie",
-    "essa", "esse", "isso", "isto", "pergunta", "só", "em", "eu", "o", "pode", "então", "agora",
-    "это", "этот", "эту", "вопрос", "поле", "пожалуйста", "просто", "я", "его", "её", "ее", "ок", "давай", "давайте",
-    "пока", "можно", "и", "тогда", "лучше",
-    "bunu", "bu", "soruyu", "soru", "alanı", "lütfen", "sadece", "ben", "şimdilik", "tamam", "ve", "zaman", "onu",
-    # On to the next one ("skip to the next question").
-    "next", "nächste", "nächsten", "nächstes", "zur", "zum", "weiter", "siguiente", "próxima", "próximo", "al", "à",
-    "suivante", "suivant", "prochaine", "prochain", "berikutnya", "selanjutnya", "lanjut", "ke", "alla", "prossima",
-    "prossimo", "successiva", "następne", "następnego", "następny", "kolejne", "kolejnego", "do", "dalej", "pra",
-    "para", "seguinte", "ao", "следующий", "следующему", "следующая", "следующую", "следующее", "дальше", "к",
-    "sonraki", "sonrakine",
-})
+_SKIP_FILLER = frozenset(
+    {
+        "i",
+        "ll",
+        "d",
+        "let",
+        "lets",
+        "s",
+        "we",
+        "it",
+        "this",
+        "that",
+        "one",
+        "question",
+        "field",
+        "please",
+        "just",
+        "for",
+        "now",
+        "the",
+        "a",
+        "ok",
+        "okay",
+        "and",
+        "then",
+        "can",
+        "you",
+        "on",
+        "go",
+        "ahead",
+        "ich",
+        "es",
+        "das",
+        "die",
+        "den",
+        "diese",
+        "dieses",
+        "diesen",
+        "frage",
+        "feld",
+        "bitte",
+        "einfach",
+        "mal",
+        "wir",
+        "hier",
+        "jetzt",
+        "erstmal",
+        "und",
+        "dann",
+        "du",
+        "sie",
+        "lieber",
+        "lo",
+        "la",
+        "le",
+        "esto",
+        "esta",
+        "este",
+        "eso",
+        "esa",
+        "ese",
+        "pregunta",
+        "campo",
+        "por",
+        "favor",
+        "solo",
+        "sólo",
+        "en",
+        "yo",
+        "me",
+        "mejor",
+        "vamos",
+        "vale",
+        "y",
+        "entonces",
+        "de",
+        "momento",
+        "puedes",
+        "podemos",
+        "je",
+        "les",
+        "l",
+        "ça",
+        "ca",
+        "cette",
+        "ce",
+        "champ",
+        "il",
+        "te",
+        "vous",
+        "plaît",
+        "plait",
+        "stp",
+        "svp",
+        "juste",
+        "pour",
+        "instant",
+        "maintenant",
+        "accord",
+        "et",
+        "alors",
+        "tu",
+        "peux",
+        "va",
+        "celle",
+        "ci",
+        "aku",
+        "saya",
+        "ini",
+        "itu",
+        "pertanyaan",
+        "kolom",
+        "tolong",
+        "saja",
+        "aja",
+        "dulu",
+        "ya",
+        "kita",
+        "deh",
+        "dong",
+        "oke",
+        "yang",
+        "questa",
+        "questo",
+        "domanda",
+        "per",
+        "favore",
+        "in",
+        "io",
+        "bene",
+        "e",
+        "allora",
+        "pure",
+        "to",
+        "tę",
+        "pytanie",
+        "pole",
+        "proszę",
+        "prosze",
+        "po",
+        "prostu",
+        "ja",
+        "dobra",
+        "tylko",
+        "teraz",
+        "na",
+        "razie",
+        "essa",
+        "esse",
+        "isso",
+        "isto",
+        "pergunta",
+        "só",
+        "em",
+        "eu",
+        "o",
+        "pode",
+        "então",
+        "agora",
+        "это",
+        "этот",
+        "эту",
+        "вопрос",
+        "поле",
+        "пожалуйста",
+        "просто",
+        "я",
+        "его",
+        "её",
+        "ее",
+        "ок",
+        "давай",
+        "давайте",
+        "пока",
+        "можно",
+        "и",
+        "тогда",
+        "лучше",
+        "bunu",
+        "bu",
+        "soruyu",
+        "soru",
+        "alanı",
+        "lütfen",
+        "sadece",
+        "ben",
+        "şimdilik",
+        "tamam",
+        "ve",
+        "zaman",
+        "onu",
+        # On to the next one ("skip to the next question").
+        "next",
+        "nächste",
+        "nächsten",
+        "nächstes",
+        "zur",
+        "zum",
+        "weiter",
+        "siguiente",
+        "próxima",
+        "próximo",
+        "al",
+        "à",
+        "suivante",
+        "suivant",
+        "prochaine",
+        "prochain",
+        "berikutnya",
+        "selanjutnya",
+        "lanjut",
+        "ke",
+        "alla",
+        "prossima",
+        "prossimo",
+        "successiva",
+        "następne",
+        "następnego",
+        "następny",
+        "kolejne",
+        "kolejnego",
+        "do",
+        "dalej",
+        "pra",
+        "para",
+        "seguinte",
+        "ao",
+        "следующий",
+        "следующему",
+        "следующая",
+        "следующую",
+        "следующее",
+        "дальше",
+        "к",
+        "sonraki",
+        "sonrakine",
+    }
+)
 _SKIP_KNOWN = _SKIP_WORDS | _BLANK_WORDS | _LEAVE_WORDS | _SKIP_FILLER
 SKIP_MAX_WORDS = 6
 # Japanese, Chinese and Korean, read with no word breaks: a skip word with
 # only these before it ("这个跳过") and after it ("スキップでお願いします").
-_CJK_SKIP = ("スキップ", "パス", "飛ばす", "飛ばして", "飛ばします", "とばす", "とばして", "空欄", "空白", "未記入",
-             "跳过", "跳過", "略过", "略過", "不填", "空着", "空著", "留空", "下一题", "下一題", "下一个问题", "下一個問題",
-             "건너뛰기", "건너뛰어", "건너뛰자", "건너뛸게", "건너뛸래", "넘어가", "넘어가자", "넘어갈게", "넘겨", "넘기자",
-             "넘길게", "패스", "스킵", "비워", "비워둬", "빈칸", "빈칸으로", "공란", "공란으로", "skip", "pass")
-_CJK_SKIP_LEADS = ("この質問は", "この質問", "これは", "ここは", "それは", "今回は", "とりあえず", "じゃあ", "じゃ", "では",
-                   "えっと", "这个问题", "這個問題", "这一题", "這一題", "这个", "這個", "这题", "這題", "那就", "我们",
-                   "我們", "直接", "还是", "還是", "那", "就", "请", "請", "先", "我", "이질문은", "이질문", "질문은",
-                   "이거는", "이건", "이거", "그건", "그거", "그냥", "일단", "저는", "나는", "다음질문으로", "다음으로")
-_CJK_SKIP_TAILS = ("お願いします", "お願い", "ください", "しておいて", "しといて", "しましょう", "します", "して", "しよう",
-                   "にして", "にします", "のまま", "でいい", "で大丈夫", "です", "で", "ね", "よ", "吧", "了", "啊", "呀",
-                   "一下", "就好", "就行", "就可以", "即可", "好了", "掉", "谢谢", "謝謝", "这个问题", "這個問題", "这一题",
-                   "這一題", "这个", "這個", "这题", "這題", "해주세요", "해줘요", "해줘", "해요", "할게요", "할게",
-                   "합시다", "하자", "할래요", "할래", "해", "주세요", "줘요", "줘", "두세요", "둬요", "둬", "둘게요",
-                   "둘게", "놔", "요", "次へ", "次に", "次の質問へ", "次の質問に", "次の質問", "次に行って", "次に進んで",
-                   "下一题", "下一題", "下一个", "下一個", "下一个问题", "下一個問題", "다음", "다음질문", "다음질문으로",
-                   "다음으로")
+_CJK_SKIP = (
+    "スキップ",
+    "パス",
+    "飛ばす",
+    "飛ばして",
+    "飛ばします",
+    "とばす",
+    "とばして",
+    "空欄",
+    "空白",
+    "未記入",
+    "跳过",
+    "跳過",
+    "略过",
+    "略過",
+    "不填",
+    "空着",
+    "空著",
+    "留空",
+    "下一题",
+    "下一題",
+    "下一个问题",
+    "下一個問題",
+    "건너뛰기",
+    "건너뛰어",
+    "건너뛰자",
+    "건너뛸게",
+    "건너뛸래",
+    "넘어가",
+    "넘어가자",
+    "넘어갈게",
+    "넘겨",
+    "넘기자",
+    "넘길게",
+    "패스",
+    "스킵",
+    "비워",
+    "비워둬",
+    "빈칸",
+    "빈칸으로",
+    "공란",
+    "공란으로",
+    "skip",
+    "pass",
+)
+_CJK_SKIP_LEADS = (
+    "この質問は",
+    "この質問",
+    "これは",
+    "ここは",
+    "それは",
+    "今回は",
+    "とりあえず",
+    "じゃあ",
+    "じゃ",
+    "では",
+    "えっと",
+    "这个问题",
+    "這個問題",
+    "这一题",
+    "這一題",
+    "这个",
+    "這個",
+    "这题",
+    "這題",
+    "那就",
+    "我们",
+    "我們",
+    "直接",
+    "还是",
+    "還是",
+    "那",
+    "就",
+    "请",
+    "請",
+    "先",
+    "我",
+    "이질문은",
+    "이질문",
+    "질문은",
+    "이거는",
+    "이건",
+    "이거",
+    "그건",
+    "그거",
+    "그냥",
+    "일단",
+    "저는",
+    "나는",
+    "다음질문으로",
+    "다음으로",
+)
+_CJK_SKIP_TAILS = (
+    "お願いします",
+    "お願い",
+    "ください",
+    "しておいて",
+    "しといて",
+    "しましょう",
+    "します",
+    "して",
+    "しよう",
+    "にして",
+    "にします",
+    "のまま",
+    "でいい",
+    "で大丈夫",
+    "です",
+    "で",
+    "ね",
+    "よ",
+    "吧",
+    "了",
+    "啊",
+    "呀",
+    "一下",
+    "就好",
+    "就行",
+    "就可以",
+    "即可",
+    "好了",
+    "掉",
+    "谢谢",
+    "謝謝",
+    "这个问题",
+    "這個問題",
+    "这一题",
+    "這一題",
+    "这个",
+    "這個",
+    "这题",
+    "這題",
+    "해주세요",
+    "해줘요",
+    "해줘",
+    "해요",
+    "할게요",
+    "할게",
+    "합시다",
+    "하자",
+    "할래요",
+    "할래",
+    "해",
+    "주세요",
+    "줘요",
+    "줘",
+    "두세요",
+    "둬요",
+    "둬",
+    "둘게요",
+    "둘게",
+    "놔",
+    "요",
+    "次へ",
+    "次に",
+    "次の質問へ",
+    "次の質問に",
+    "次の質問",
+    "次に行って",
+    "次に進んで",
+    "下一题",
+    "下一題",
+    "下一个",
+    "下一個",
+    "下一个问题",
+    "下一個問題",
+    "다음",
+    "다음질문",
+    "다음질문으로",
+    "다음으로",
+)
 _CJK_SKIP_LEADS_LONGEST_FIRST = sorted(_CJK_SKIP_LEADS, key=len, reverse=True)
 _CJK_SKIP_TAILS_LONGEST_FIRST = sorted(_CJK_SKIP_TAILS, key=len, reverse=True)
 _CJK = re.compile("[ᄀ-ᇿ぀-ヿ㄰-㆏㐀-䶿一-鿿가-힯豈-﫿]")
@@ -345,8 +906,12 @@ def _settled_signature(path: Path) -> tuple[int, int, int, int] | None:
 
 
 class CallStore:
-    def __init__(self, home: Path, clock: Callable[[], float] = time.time,
-                 place_blocked: Callable[[dict[str, Any]], bool] | None = None) -> None:
+    def __init__(
+        self,
+        home: Path,
+        clock: Callable[[], float] = time.time,
+        place_blocked: Callable[[dict[str, Any]], bool] | None = None,
+    ) -> None:
         self.path = Path(home) / FILE_NAME
         self.clock = clock
         # Whether the user is at a place they don't want calls at, given the
@@ -369,7 +934,11 @@ class CallStore:
                     raise ValueError(f"{key} must be true or false")
             elif key in INT_BOUNDS:
                 low, high = INT_BOUNDS[key]
-                if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                if (
+                    not isinstance(value, int)
+                    or isinstance(value, bool)
+                    or not low <= value <= high
+                ):
                     raise ValueError(f"{key} must be a whole number from {low} to {high}")
             elif key == "rules":
                 rules = _rules(value)
@@ -379,7 +948,9 @@ class CallStore:
             elif key == "avoid_places":
                 places = _place_ids(value)
                 if places is None:
-                    raise ValueError(f"avoid_places must be a list of up to {MAX_AVOID_PLACES} place ids")
+                    raise ValueError(
+                        f"avoid_places must be a list of up to {MAX_AVOID_PLACES} place ids"
+                    )
                 kept[key] = places
             else:
                 raise ValueError(f"unknown setting {key}")
@@ -389,7 +960,9 @@ class CallStore:
 
     # --- Watches ------------------------------------------------------------
 
-    def add_watch(self, session_ids: Any, title: Any, hold_s: Any = 0, ended_within_s: Any = None) -> dict[str, Any]:
+    def add_watch(
+        self, session_ids: Any, title: Any, hold_s: Any = 0, ended_within_s: Any = None
+    ) -> dict[str, Any]:
         """Watches a job, held for ``hold_s`` seconds while the user's call
         goes on. ``{"status": "watching", "id"}``, or ``{"status": "ended",
         "outcome"}`` when one of the job's sessions ended within the last
@@ -402,7 +975,11 @@ class CallStore:
         ids = _session_ids(session_ids)
         clean_title = _title(title)
         hold = _seconds(hold_s, "hold_s", MAX_HOLD_S)
-        within = None if ended_within_s is None else _seconds(ended_within_s, "ended_within_s", RECENT_END_TTL_S)
+        within = (
+            None
+            if ended_within_s is None
+            else _seconds(ended_within_s, "ended_within_s", RECENT_END_TTL_S)
+        )
         with self._locked() as state:
             settings = state["settings"]
             if not settings["enabled"] or not settings["when_asked"]:
@@ -410,7 +987,11 @@ class CallStore:
             now = self.clock()
             if within is not None:
                 for end in state["ends"]:
-                    if end["session_id"] in ids and end["outcome"] != "stopped" and now - end["at"] <= within:
+                    if (
+                        end["session_id"] in ids
+                        and end["outcome"] != "stopped"
+                        and now - end["at"] <= within
+                    ):
                         return {"status": "ended", "outcome": end["outcome"]}
             # A retried request (the first answer lost) gets the same watch,
             # never a second one that would call again.
@@ -457,8 +1038,9 @@ class CallStore:
             state["watches"].append(watch)
             return {"status": "watching", "id": watch["id"]}
 
-    def add_alert(self, session_id: str | list[str], kind: str, reason: Any,
-                  delay_s: int = ALERT_DELAY_S) -> str | None:
+    def add_alert(
+        self, session_id: str | list[str], kind: str, reason: Any, delay_s: int = ALERT_DELAY_S
+    ) -> str | None:
         """Hermes is waiting on the user's approval or answer in
         ``session_id`` (or a list of the ids one session goes by, the first
         the one the call opens): unless it's answered within ``delay_s``
@@ -469,7 +1051,9 @@ class CallStore:
         if kind not in ALERT_KINDS:
             raise ValueError(f"unknown alert {kind}")
         named = session_id if isinstance(session_id, list) else [session_id]
-        ids = _session_ids([value for value in named if isinstance(value, str) and _session_key(value.strip())])
+        ids = _session_ids(
+            [value for value in named if isinstance(value, str) and _session_key(value.strip())]
+        )
         delay = _seconds(delay_s, "delay_s", MAX_HOLD_S)
         settings = self.settings()
         if not settings["enabled"] or not settings["alerts"]:
@@ -478,13 +1062,19 @@ class CallStore:
             if not state["settings"]["enabled"] or not state["settings"]["alerts"]:
                 return None
             # The same wait, whichever of its ids a replayed hook names.
-            if any(watch["origin"] == "alert" and set(watch["session_ids"]) & set(ids)
-                   and watch["pending"]["outcome"] == kind for watch in state["watches"]):
+            if any(
+                watch["origin"] == "alert"
+                and set(watch["session_ids"]) & set(ids)
+                and watch["pending"]["outcome"] == kind
+                for watch in state["watches"]
+            ):
                 return None
             if len(state["watches"]) >= MAX_WATCHES:
                 return None
             now = self.clock()
-            watch = _new_watch(ids, now, origin="alert", reason=_reason(reason), hold_until=now + delay)
+            watch = _new_watch(
+                ids, now, origin="alert", reason=_reason(reason), hold_until=now + delay
+            )
             watch["pending"] = {"outcome": kind, "session_id": ids[0]}
             state["watches"].append(watch)
             return watch["id"]
@@ -497,8 +1087,11 @@ class CallStore:
         session_id = session_id.strip()
 
         def cancelled(watch: dict[str, Any]) -> bool:
-            return (watch["origin"] == "alert" and session_id in watch["session_ids"]
-                    and (kind is None or watch["pending"]["outcome"] == kind))
+            return (
+                watch["origin"] == "alert"
+                and session_id in watch["session_ids"]
+                and (kind is None or watch["pending"]["outcome"] == kind)
+            )
 
         if not any(cancelled(watch) for watch in self._load()["watches"]):
             return 0
@@ -508,8 +1101,9 @@ class CallStore:
             state["watches"] = kept
             return removed
 
-    def alert_now(self, session_id: Any, kind: str, reason: Any, *, seed: str = "",
-                  at_screen: bool = False) -> dict[str, Any] | None:
+    def alert_now(
+        self, session_id: Any, kind: str, reason: Any, *, seed: str = "", at_screen: bool = False
+    ) -> dict[str, Any] | None:
         """A failed turn with alerts on: the result ``fire`` would give for a
         watch on it (``call``, ``limited``, ``busy``), counted against the
         limits. None when alerts are off: nothing is written then. ``seed``
@@ -525,9 +1119,15 @@ class CallStore:
         with self._locked() as state:
             now = self.clock()
             watch = _new_watch(ids, now, origin="alert", reason=_reason(reason))
+
             def decide() -> dict[str, Any]:
                 if at_screen:
-                    return {"watch": watch, "outcome": kind, "status": "limited", "reason": "screen"}
+                    return {
+                        "watch": watch,
+                        "outcome": kind,
+                        "status": "limited",
+                        "reason": "screen",
+                    }
                 return _decide(state, watch, kind, now, self.place_blocked)
 
             if not seed:
@@ -539,14 +1139,28 @@ class CallStore:
                 # send the failure notification beside its ring.
                 return {"watch": watch, "outcome": kind, "status": earlier["status"]}
             result = decide()
-            state["seeded"] = [*state["seeded"], {"id": watch["id"], "status": result["status"], "at": now}][-MAX_SEEDED:]
+            state["seeded"] = [
+                *state["seeded"],
+                {"id": watch["id"], "status": result["status"], "at": now},
+            ][-MAX_SEEDED:]
             return result
 
     # --- What Hermes waits on -----------------------------------------------
 
-    def note_waiting(self, session_id: str | list[str], kind: str, *, request_id: str = "",
-                     questions: Any = None, description: Any = "", command: Any = "",
-                     title: Any = "", room: Any = "", decision: Any = None, pushed: bool = False) -> bool:
+    def note_waiting(
+        self,
+        session_id: str | list[str],
+        kind: str,
+        *,
+        request_id: str = "",
+        questions: Any = None,
+        description: Any = "",
+        command: Any = "",
+        title: Any = "",
+        room: Any = "",
+        decision: Any = None,
+        pushed: bool = False,
+    ) -> bool:
         """Hermes waits on the user in ``session_id`` (or the ids its session
         goes by, the chat titled ``title``): a question batch (``request_id``,
         the clarify loop's own decision id, and ``questions``) or an approval
@@ -567,21 +1181,35 @@ class CallStore:
             raise ValueError(f"unknown wait {kind}")
         named = session_id if isinstance(session_id, list) else [session_id]
         try:
-            ids = _session_ids([value for value in named if isinstance(value, str) and _session_key(value.strip())])
+            ids = _session_ids(
+                [value for value in named if isinstance(value, str) and _session_key(value.strip())]
+            )
         except ValueError:
             return False
         settings = self.settings()
         followed = bool(settings["enabled"] and settings["alerts"])
-        entry = _waiting_entry({
-            "id": secrets.token_hex(12), "session_ids": ids, "kind": kind, "at": self.clock(),
-            "followed": followed, "title": title, "room": room,
-            "request_id": request_id, "questions": questions, "decision": decision,
-            "description": description,
-            "command": command if isinstance(command, str) else "",
-            "command_sha": hashlib.sha256(command.encode("utf-8")).hexdigest() if isinstance(command, str) and command else "",
-            "cut": isinstance(command, str) and len(command) > MAX_WAITING_COMMAND_CHARS,
-            "pushed": bool(pushed) and kind == "approval",
-        }, self.clock())
+        entry = _waiting_entry(
+            {
+                "id": secrets.token_hex(12),
+                "session_ids": ids,
+                "kind": kind,
+                "at": self.clock(),
+                "followed": followed,
+                "title": title,
+                "room": room,
+                "request_id": request_id,
+                "questions": questions,
+                "decision": decision,
+                "description": description,
+                "command": command if isinstance(command, str) else "",
+                "command_sha": hashlib.sha256(command.encode("utf-8")).hexdigest()
+                if isinstance(command, str) and command
+                else "",
+                "cut": isinstance(command, str) and len(command) > MAX_WAITING_COMMAND_CHARS,
+                "pushed": bool(pushed) and kind == "approval",
+            },
+            self.clock(),
+        )
         if entry is None:
             return False
         with self._locked() as state:
@@ -590,8 +1218,11 @@ class CallStore:
                 # Only listed: nothing outside the chat ever answers it, so no
                 # command is kept.
                 entry.update(command="", command_sha="", cut=False)
-            kept = [item for item in state["waiting"]
-                    if not (item["kind"] == kind and set(item["session_ids"]) & set(ids))]
+            kept = [
+                item
+                for item in state["waiting"]
+                if not (item["kind"] == kind and set(item["session_ids"]) & set(ids))
+            ]
             state["waiting"] = _capped_waiting([*kept, entry])
             return entry["followed"] or bool(entry.get("pushed"))
 
@@ -640,7 +1271,11 @@ class CallStore:
             return False
 
         def carried(item: dict[str, Any]) -> bool:
-            return item["kind"] == "question" and item["request_id"] == request_id and "decision" in item
+            return (
+                item["kind"] == "question"
+                and item["request_id"] == request_id
+                and "decision" in item
+            )
 
         if not any(carried(item) for item in self._load()["waiting"]):
             return False
@@ -660,11 +1295,16 @@ class CallStore:
             return None
         session_id = session_id.strip()
         now = self.clock()
-        found = [item for item in self._load()["waiting"] if _calls_wait(item, now) and session_id in item["session_ids"]]
+        found = [
+            item
+            for item in self._load()["waiting"]
+            if _calls_wait(item, now) and session_id in item["session_ids"]
+        ]
         return _public_waiting(max(found, key=lambda item: item["at"])) if found else None
 
-    def waiting_list(self, *, max_age: dict[str, float] | None = None,
-                     leave_out: Any = ()) -> list[dict[str, Any]]:
+    def waiting_list(
+        self, *, max_age: dict[str, float] | None = None, leave_out: Any = ()
+    ) -> list[dict[str, Any]]:
         """Every chat Hermes waits on the user in, newest first, for
         Conduit's "Needs you" list: each wait's kind, the ids its chat goes
         by, the chat's title, a line saying what it waits on and when it
@@ -688,8 +1328,15 @@ class CallStore:
             out.append(_listed_waiting(item))
         return sorted(out, key=lambda entry: entry["at"], reverse=True)
 
-    def answer_waiting(self, session_id: Any, *, answer: Any = None, choice: Any = None,
-                       question: Any = None, reason: Any = None) -> dict[str, Any]:
+    def answer_waiting(
+        self,
+        session_id: Any,
+        *,
+        answer: Any = None,
+        choice: Any = None,
+        question: Any = None,
+        reason: Any = None,
+    ) -> dict[str, Any]:
         """The user's spoken answer, from a call, to what Hermes waits on in
         ``session_id``. A question takes ``answer`` (a choice's number or
         label, "the recommended one", or their own words) for ``question``
@@ -706,38 +1353,58 @@ class CallStore:
         session_id = session_id.strip()
         with self._locked() as state:
             now = self.clock()
-            found = [item for item in state["waiting"] if _calls_wait(item, now) and session_id in item["session_ids"]]
+            found = [
+                item
+                for item in state["waiting"]
+                if _calls_wait(item, now) and session_id in item["session_ids"]
+            ]
             if not found:
-                return {"status": "not_waiting", "message": "Hermes isn't waiting on the user in that chat any more."}
+                return {
+                    "status": "not_waiting",
+                    "message": "Hermes isn't waiting on the user in that chat any more.",
+                }
             item = max(found, key=lambda entry: entry["at"])
             if item["kind"] == "approval":
                 picked = choice.strip().lower() if isinstance(choice, str) else ""
                 if picked not in APPROVAL_CHOICES:
                     raise ValueError("choice must be once or deny")
                 if picked == "once" and item["cut"]:
-                    return {"status": "refused",
-                            "message": "The command is too long to read out whole, so it can only be denied here. "
-                                       "The user can approve it in Conduit."}
+                    return {
+                        "status": "refused",
+                        "message": "The command is too long to read out whole, so it can only be denied here. "
+                        "The user can approve it in Conduit.",
+                    }
                 if picked == "once" and not item["command"]:
                     # Never approve what wasn't shown (as the Watch's job cards).
-                    return {"status": "refused",
-                            "message": "Hermes didn't say which command it wants to run, so it can only be denied "
-                                       "here. The user can approve it in Conduit."}
+                    return {
+                        "status": "refused",
+                        "message": "Hermes didn't say which command it wants to run, so it can only be denied "
+                        "here. The user can approve it in Conduit.",
+                    }
                 return self._answer_approval(state, item, picked, reason)
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("answer must be the user's answer")
-            open_numbers = [index for index, entry in enumerate(item["questions"]) if entry["answer"] is None]
+            open_numbers = [
+                index for index, entry in enumerate(item["questions"]) if entry["answer"] is None
+            ]
             if not open_numbers:
                 return {"status": "answered", "message": "Every question is answered already."}
             if question is None:
                 index = open_numbers[0]
-            elif isinstance(question, int) and not isinstance(question, bool) and 1 <= question <= len(item["questions"]):
+            elif (
+                isinstance(question, int)
+                and not isinstance(question, bool)
+                and 1 <= question <= len(item["questions"])
+            ):
                 index = question - 1
             else:
                 raise ValueError(f"question must be a number from 1 to {len(item['questions'])}")
             entry = item["questions"][index]
             if entry["answer"] is not None:
-                return {"status": "answered", "message": f"Question {index + 1} is answered already."}
+                return {
+                    "status": "answered",
+                    "message": f"Question {index + 1} is answered already.",
+                }
             result: dict[str, Any] = {"status": "answered", "question": index + 1}
             # A choice named whole ("Pass") is picked; other words that
             # leave it blank do, even with a choice's name in them ("leave
@@ -747,7 +1414,9 @@ class CallStore:
                 entry["answer"] = ""
                 result.update(answer=SKIPPED_ANSWER, skipped=True)
             else:
-                value, labels = map_answer(answer[:MAX_WAITING_ANSWER_CHARS], entry["choices"], entry["multi_select"])
+                value, labels = map_answer(
+                    answer[:MAX_WAITING_ANSWER_CHARS], entry["choices"], entry["multi_select"]
+                )
                 entry["answer"] = value
                 result["answer"] = ", ".join(labels) if labels else value
             following = next((number for number in open_numbers if number != index), None)
@@ -755,8 +1424,9 @@ class CallStore:
                 result["next"] = _public_question(item["questions"][following], following)
             return result
 
-    def _answer_approval(self, state: dict[str, Any], item: dict[str, Any], picked: str,
-                         reason: Any) -> dict[str, Any]:
+    def _answer_approval(
+        self, state: dict[str, Any], item: dict[str, Any], picked: str, reason: Any
+    ) -> dict[str, Any]:
         """Records ``picked`` on the approval ``item`` for the agent's process
         to pass on (``take_approval``); one answered already keeps its first
         answer. Call with the store locked."""
@@ -765,11 +1435,15 @@ class CallStore:
         item["choice"] = picked
         item["reason"] = _waiting_text(reason, MAX_WAITING_ANSWER_CHARS) if picked == "deny" else ""
         item["answer_id"] = secrets.token_hex(12)
-        state["delivered"] = [*state["delivered"],
-                              {"id": item["answer_id"], "state": "sent", "at": self.clock()}][-MAX_DELIVERED:]
+        state["delivered"] = [
+            *state["delivered"],
+            {"id": item["answer_id"], "state": "sent", "at": self.clock()},
+        ][-MAX_DELIVERED:]
         return {"status": "answered", "choice": picked, "answer_id": item["answer_id"]}
 
-    def answer_pushed_approval(self, session_id: Any, *, choice: Any, command_sha: Any) -> dict[str, Any]:
+    def answer_pushed_approval(
+        self, session_id: Any, *, choice: Any, command_sha: Any
+    ) -> dict[str, Any]:
         """Approve or Deny on an approval's notification (hermes-conduit
         issue 3548): ``choice`` (once or deny) for the approval waiting in
         ``session_id`` whose command is the one the notification showed,
@@ -789,20 +1463,35 @@ class CallStore:
         session_id = session_id.strip()
         with self._locked() as state:
             now = self.clock()
-            found = [item for item in state["waiting"]
-                     if item["kind"] == "approval" and item.get("pushed") and session_id in item["session_ids"]
-                     and now - item["at"] < FOLLOWED_TTL_S]
+            found = [
+                item
+                for item in state["waiting"]
+                if item["kind"] == "approval"
+                and item.get("pushed")
+                and session_id in item["session_ids"]
+                and now - item["at"] < FOLLOWED_TTL_S
+            ]
             if not found:
-                return {"status": "not_waiting", "message": "Hermes isn't waiting on an approval in that chat any more."}
+                return {
+                    "status": "not_waiting",
+                    "message": "Hermes isn't waiting on an approval in that chat any more.",
+                }
             item = max(found, key=lambda entry: entry["at"])
             if sha and sha != item["command_sha"]:
-                return {"status": "changed", "message": "Hermes is waiting on another command in that chat now."}
+                return {
+                    "status": "changed",
+                    "message": "Hermes is waiting on another command in that chat now.",
+                }
             if picked == "once" and (not sha or not item["command"] or item["cut"]):
-                return {"status": "refused",
-                        "message": "Only a command the notification showed can be approved from it."}
+                return {
+                    "status": "refused",
+                    "message": "Only a command the notification showed can be approved from it.",
+                }
             return self._answer_approval(state, item, picked, None)
 
-    def answer_in_writing(self, session_id: Any, words: Any, *, asked_before: float | None = None) -> bool:
+    def answer_in_writing(
+        self, session_id: Any, words: Any, *, asked_before: float | None = None
+    ) -> bool:
         """The user's written answer, from outside the chat (the Bot Chat
         passing it on, a workstream's card in Conduit), to the question batch
         Hermes waits on in ``session_id``: every question still open takes
@@ -811,8 +1500,13 @@ class CallStore:
         for the clarify loop to take (``take_answers``); False when no
         question waits there (an approval, or nothing), or only one asked
         after ``asked_before`` (when the user wrote the words)."""
-        if not isinstance(session_id, str) or not session_id.strip() or not isinstance(words, str) \
-                or not words.strip() or not self.path.exists():
+        if (
+            not isinstance(session_id, str)
+            or not session_id.strip()
+            or not isinstance(words, str)
+            or not words.strip()
+            or not self.path.exists()
+        ):
             return False
         session_id = session_id.strip()
         text = words.strip()[:MAX_WAITING_ANSWER_CHARS]
@@ -823,8 +1517,11 @@ class CallStore:
             # The newest wait is what the chat waits on: a question left from
             # before a restart doesn't take words meant for a newer approval.
             item = max(found, key=lambda entry: entry["at"])
-            if item["kind"] != "question" or not item["questions"] \
-                    or (asked_before is not None and item["at"] >= asked_before):
+            if (
+                item["kind"] != "question"
+                or not item["questions"]
+                or (asked_before is not None and item["at"] >= asked_before)
+            ):
                 return False
             filled = False
             for entry in item["questions"]:
@@ -834,8 +1531,9 @@ class CallStore:
             # Already answered, and not taken yet: these words aren't its answer.
             return filled
 
-    def answer_card(self, request_id: Any, question_id: Any, answer: Any, *,
-                    max_age: float | None = None) -> dict[str, Any]:
+    def answer_card(
+        self, request_id: Any, question_id: Any, answer: Any, *, max_age: float | None = None
+    ) -> dict[str, Any]:
         """The user's answer, tapped on the card Conduit drew from a question's
         Needs you row (its ``decision``), to question ``question_id`` of the
         clarify loop's batch ``request_id``: on a computer, which no
@@ -853,22 +1551,35 @@ class CallStore:
             raise ValueError("request_id must be the question's id")
         if not isinstance(question_id, str) or not question_id.strip():
             raise ValueError("question_id must be one of its questions")
-        if answer is not None and not isinstance(answer, str) and not (
-                isinstance(answer, list) and all(isinstance(item, str) for item in answer)):
+        if (
+            answer is not None
+            and not isinstance(answer, str)
+            and not (isinstance(answer, list) and all(isinstance(item, str) for item in answer))
+        ):
             raise ValueError("answer must be words, the choices picked, or null to leave it blank")
         if not self.path.exists():
             return {"status": "not_waiting"}
         with self._locked() as state:
-            item = next((entry for entry in state["waiting"]
-                         if entry["kind"] == "question" and entry["request_id"] == request_id), None)
+            item = next(
+                (
+                    entry
+                    for entry in state["waiting"]
+                    if entry["kind"] == "question" and entry["request_id"] == request_id
+                ),
+                None,
+            )
             if item is None or (max_age is not None and self.clock() - item["at"] >= max_age):
                 return {"status": "not_waiting"}
-            entry = next((question for question in item["questions"] if question["qid"] == question_id), None)
+            entry = next(
+                (question for question in item["questions"] if question["qid"] == question_id), None
+            )
             if entry is None:
                 raise ValueError("question_id must be one of its questions")
 
             def remaining() -> list[str]:
-                return [question["qid"] for question in item["questions"] if question["answer"] is None]
+                return [
+                    question["qid"] for question in item["questions"] if question["answer"] is None
+                ]
 
             if entry["answer"] is not None:
                 return {"status": "already_answered", "remaining": remaining()}
@@ -880,26 +1591,49 @@ class CallStore:
             # none of them (a duplicate label or a blank one would shift the rest, so a shorter card maps
             # nothing by place), and every label of it that names a stored choice names the one in its place.
             aligned = len(shown) == min(CARD_MAX_CHOICES, len(entry["choices"])) and all(
-                index == next((at for at, choice in enumerate(entry["choices"]) if label in _card_labels(choice)), index)
-                for index, label in enumerate(shown))
+                index
+                == next(
+                    (
+                        at
+                        for at, choice in enumerate(entry["choices"])
+                        if label in _card_labels(choice)
+                    ),
+                    index,
+                )
+                for index, label in enumerate(shown)
+            )
+
+            choices: list[str] = entry["choices"]
 
             def stored(text: str) -> str | None:
                 # The choice as Hermes offered it, from the label the card showed: whitespace collapsed
                 # and cut to 80, by this plugin or by the relay (events.card_choice_labels).
-                hit = next((choice for choice in entry["choices"] if text in _card_labels(choice)), None)
+                hit = next(
+                    (choice for choice in entry["choices"] if text in _card_labels(choice)), None
+                )
                 if hit is not None or not aligned:
                     return hit
                 # A label the card drew otherwise (a MEDIA tag read as its file, a tab kept as a space
                 # where the store dropped it): the kept card's choice in the same place.
-                return next((entry["choices"][index] for index, label in enumerate(shown)
-                             if text in _card_labels(label)), None)
+                return next(
+                    (
+                        choices[index]
+                        for index, label in enumerate(shown)
+                        if text in _card_labels(label)
+                    ),
+                    None,
+                )
 
             labels = [stored(text) for text in picked]
             if not picked:
                 value = ""
             elif all(label is not None for label in labels):
                 kept = list(dict.fromkeys(label for label in labels if label is not None))
-                value = json.dumps(kept, ensure_ascii=False) if entry["multi_select"] else ", ".join(kept)
+                value = (
+                    json.dumps(kept, ensure_ascii=False)
+                    if entry["multi_select"]
+                    else ", ".join(kept)
+                )
             else:
                 # The user's own words.
                 value = ", ".join(picked)[:MAX_WAITING_ANSWER_CHARS]
@@ -968,7 +1702,11 @@ class CallStore:
         session_id = session_id.strip()
 
         def answered(item: dict[str, Any]) -> bool:
-            return item["kind"] == "approval" and session_id in item["session_ids"] and item["choice"] is not None
+            return (
+                item["kind"] == "approval"
+                and session_id in item["session_ids"]
+                and item["choice"] is not None
+            )
 
         if not any(answered(item) for item in self._load()["waiting"]):
             return None
@@ -982,8 +1720,12 @@ class CallStore:
                 for delivery in state["delivered"]:
                     if delivery["id"] == item["answer_id"] and delivery["state"] == "sent":
                         delivery["state"] = "claimed"
-            return {"choice": item["choice"], "reason": item["reason"], "command_sha": item["command_sha"],
-                    "answer_id": item["answer_id"]}
+            return {
+                "choice": item["choice"],
+                "reason": item["reason"],
+                "command_sha": item["command_sha"],
+                "answer_id": item["answer_id"],
+            }
 
     def settle_approval(self, answer_id: Any, resolved: bool) -> None:
         """The agent's process passed a call's approval answer to Hermes
@@ -992,14 +1734,23 @@ class CallStore:
         if not isinstance(answer_id, str) or not answer_id:
             return
         with self._locked() as state:
-            state["waiting"] = [entry for entry in state["waiting"]
-                                if not (entry["kind"] == "approval" and entry["answer_id"] == answer_id)]
+            state["waiting"] = [
+                entry
+                for entry in state["waiting"]
+                if not (entry["kind"] == "approval" and entry["answer_id"] == answer_id)
+            ]
             for delivery in state["delivered"]:
                 if delivery["id"] == answer_id:
                     delivery["state"] = "resolved" if resolved else "missed"
 
-    def approval_delivery(self, answer_id: Any, *, wait_s: float = APPROVAL_DELIVERY_WAIT_S, poll_s: float = 0.2,
-                          sleep: Callable[[float], None] = time.sleep) -> str:
+    def approval_delivery(
+        self,
+        answer_id: Any,
+        *,
+        wait_s: float = APPROVAL_DELIVERY_WAIT_S,
+        poll_s: float = 0.2,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> str:
         """How a call's approval answer (``answer_waiting``'s ``answer_id``)
         fared, waiting up to ``wait_s`` to hear: resolved, missed, or
         withdrawn. One nothing picked up in time is taken back, so it can't
@@ -1039,14 +1790,23 @@ class CallStore:
         if not self.path.exists():
             return None, False
         state = self._load()
-        return (next((entry["state"] for entry in state["delivered"] if entry["id"] == answer_id), None),
-                any(entry["kind"] == "approval" and entry["answer_id"] == answer_id for entry in state["waiting"]))
+        return (
+            next(
+                (entry["state"] for entry in state["delivered"] if entry["id"] == answer_id), None
+            ),
+            any(
+                entry["kind"] == "approval" and entry["answer_id"] == answer_id
+                for entry in state["waiting"]
+            ),
+        )
 
     def _withdraw(self, answer_id: str, fared: str) -> str:
         """Takes back an answer nothing has claimed: ``fared`` it is. One
         claimed or settled meanwhile keeps its own state."""
         with self._locked() as state:
-            delivery = next((entry for entry in state["delivered"] if entry["id"] == answer_id), None)
+            delivery = next(
+                (entry for entry in state["delivered"] if entry["id"] == answer_id), None
+            )
             if delivery is not None and delivery["state"] != "sent":
                 return delivery["state"]
             if delivery is not None:
@@ -1064,8 +1824,12 @@ class CallStore:
         # started with alert calls on, ends once they're off even as
         # unfollowed ones arrive, unless their notification may answer them.
         now = self.clock()
-        return any(_answered_outside(item, now) and item["kind"] == kind and session_id.strip() in item["session_ids"]
-                   for item in self._load()["waiting"])
+        return any(
+            _answered_outside(item, now)
+            and item["kind"] == kind
+            and session_id.strip() in item["session_ids"]
+            for item in self._load()["waiting"]
+        )
 
     # --- Presence -----------------------------------------------------------
 
@@ -1084,7 +1848,9 @@ class CallStore:
                 # and a decline or miss another device reported (or reports
                 # later) for one of them isn't heard, since the user took it.
                 now = self.clock()
-                recent = [ring for ring in state["rings"] if now - ring["at"] < RING_ANSWER_WINDOW_S]
+                recent = [
+                    ring for ring in state["rings"] if now - ring["at"] < RING_ANSWER_WINDOW_S
+                ]
                 # The rings still ringing, and the newest one even if a device
                 # declined it (the iPhone answered what the computer declined);
                 # an older declined one stays declined: the user turned that
@@ -1099,7 +1865,9 @@ class CallStore:
                     if ring["id"] in answered:
                         ring["state"], ring["changed"] = "answered", now
                 if answered:
-                    state["outcomes"] = [entry for entry in state["outcomes"] if entry["id"] not in answered]
+                    state["outcomes"] = [
+                        entry for entry in state["outcomes"] if entry["id"] not in answered
+                    ]
             return {"status": "present" if hold else "away"}
 
     def in_call(self) -> bool:
@@ -1122,7 +1890,9 @@ class CallStore:
             return {"status": "gone"}
         with self._locked() as state:
             now = self.clock()
-            index = next((i for i, watch in enumerate(state["watches"]) if watch["id"] == watch_id), None)
+            index = next(
+                (i for i, watch in enumerate(state["watches"]) if watch["id"] == watch_id), None
+            )
             if index is None:
                 return {"status": "gone"}
             watch = state["watches"][index]
@@ -1148,8 +1918,17 @@ class CallStore:
 
     # --- Outcomes -----------------------------------------------------------
 
-    def record_outcome(self, call_id: Any, session_ids: Any, outcome: Any, *, kind: Any = None, title: Any = "",
-                       reason: Any = "", age_s: Any = 0) -> dict[str, Any]:
+    def record_outcome(
+        self,
+        call_id: Any,
+        session_ids: Any,
+        outcome: Any,
+        *,
+        kind: Any = None,
+        title: Any = "",
+        reason: Any = "",
+        age_s: Any = 0,
+    ) -> dict[str, Any]:
         """The user declined call ``call_id`` or didn't answer it, ``age_s``
         seconds ago (on the phone's clock, so the host's never matters):
         kept until the next turn of one of ``session_ids`` takes it. A
@@ -1166,21 +1945,28 @@ class CallStore:
             # Answered on another device (a computer, or the iPhone after the
             # computer declined): the user took the call, so Hermes hears no
             # decline or miss for it.
-            if any(ring["id"] == call_id and ring["state"] == "answered" for ring in state["rings"]):
+            if any(
+                ring["id"] == call_id and ring["state"] == "answered" for ring in state["rings"]
+            ):
                 return {"status": "recorded"}
             self._settle_rings(state, outcome, call_id)
-            known = {entry["id"] for entry in state["outcomes"]} | {entry["id"] for entry in state["told"]}
+            known = {entry["id"] for entry in state["outcomes"]} | {
+                entry["id"] for entry in state["told"]
+            }
             if call_id not in known:
-                state["outcomes"] = [*state["outcomes"], {
-                    "id": call_id,
-                    "session_ids": ids,
-                    "outcome": outcome,
-                    # A kind a newer Conduit knows reads as none.
-                    "kind": kind if kind in CALL_KINDS else None,
-                    "title": _title(title),
-                    "reason": _reason(reason),
-                    "at": self.clock() - age,
-                }][-MAX_OUTCOMES:]
+                state["outcomes"] = [
+                    *state["outcomes"],
+                    {
+                        "id": call_id,
+                        "session_ids": ids,
+                        "outcome": outcome,
+                        # A kind a newer Conduit knows reads as none.
+                        "kind": kind if kind in CALL_KINDS else None,
+                        "title": _title(title),
+                        "reason": _reason(reason),
+                        "at": self.clock() - age,
+                    },
+                ][-MAX_OUTCOMES:]
             return {"status": "recorded"}
 
     def take_outcomes(self, session_id: Any) -> list[dict[str, Any]]:
@@ -1194,11 +1980,17 @@ class CallStore:
         if not any(session_id in entry["session_ids"] for entry in self._load()["outcomes"]):
             return []
         with self._locked() as state:
-            taken = sorted((entry for entry in state["outcomes"] if session_id in entry["session_ids"]),
-                           key=lambda entry: entry["at"])
-            state["outcomes"] = [entry for entry in state["outcomes"] if session_id not in entry["session_ids"]]
+            taken = sorted(
+                (entry for entry in state["outcomes"] if session_id in entry["session_ids"]),
+                key=lambda entry: entry["at"],
+            )
+            state["outcomes"] = [
+                entry for entry in state["outcomes"] if session_id not in entry["session_ids"]
+            ]
             now = self.clock()
-            state["told"] = [*state["told"], *({"id": entry["id"], "at": now} for entry in taken)][-MAX_TOLD:]
+            state["told"] = [*state["told"], *({"id": entry["id"], "at": now} for entry in taken)][
+                -MAX_TOLD:
+            ]
             return taken
 
     def watch_count(self) -> int:
@@ -1235,9 +2027,19 @@ class CallStore:
                 ends.append({"session_id": session_id, "outcome": outcome, "at": now})
                 state["ends"] = ends[-MAX_RECENT_ENDS:]
             # The turn moved on: nothing it waited on calls any more.
-            state["watches"] = [watch for watch in state["watches"]
-                                if not (watch["origin"] == "alert" and session_id in watch["session_ids"])]
-            index = next((i for i, watch in enumerate(state["watches"]) if session_id in watch["session_ids"]), None)
+            state["watches"] = [
+                watch
+                for watch in state["watches"]
+                if not (watch["origin"] == "alert" and session_id in watch["session_ids"])
+            ]
+            index = next(
+                (
+                    i
+                    for i, watch in enumerate(state["watches"])
+                    if session_id in watch["session_ids"]
+                ),
+                None,
+            )
             if index is None:
                 return None
             watch = state["watches"][index]
@@ -1245,8 +2047,12 @@ class CallStore:
                 if watch["pending"] is None and outcome != "stopped":
                     watch["pending"] = {"outcome": outcome, "session_id": session_id}
                 pending = watch["pending"]
-                return {"watch": dict(watch), "outcome": pending["outcome"] if pending else None, "status": "held",
-                        "until": watch["hold_until"]}
+                return {
+                    "watch": dict(watch),
+                    "outcome": pending["outcome"] if pending else None,
+                    "status": "held",
+                    "until": watch["hold_until"],
+                }
             state["watches"].pop(index)
             return _decide(state, watch, outcome, now, self.place_blocked)
 
@@ -1259,13 +2065,22 @@ class CallStore:
             return []
         with self._locked() as state:
             now = self.clock()
-            due = [watch for watch in state["watches"] if watch["pending"] is not None and watch["hold_until"] <= now]
+            due = [
+                watch
+                for watch in state["watches"]
+                if watch["pending"] is not None and watch["hold_until"] <= now
+            ]
             if not due:
                 return []
             due_ids = {watch["id"] for watch in due}
             state["watches"] = [watch for watch in state["watches"] if watch["id"] not in due_ids]
-            return [{**_decide(state, watch, watch["pending"]["outcome"], now, self.place_blocked),
-                     "session_id": watch["pending"]["session_id"]} for watch in due]
+            return [
+                {
+                    **_decide(state, watch, watch["pending"]["outcome"], now, self.place_blocked),
+                    "session_id": watch["pending"]["session_id"],
+                }
+                for watch in due
+            ]
 
     def add_ring(self, call: Any, *, name: Any = "", title: Any = "", body: Any = "") -> None:
         """Keeps a call that just went out, so Conduit on a computer rings for
@@ -1317,7 +2132,11 @@ class CallStore:
         after ``after`` (the ``now`` an earlier answer gave), oldest first:
         each with its ``state`` (RING_STATES), so a computer still ringing
         for one answered on the iPhone stops."""
-        since = float(after) if isinstance(after, (int, float)) and not isinstance(after, bool) else None
+        since = (
+            float(after)
+            if isinstance(after, (int, float)) and not isinstance(after, bool)
+            else None
+        )
         # Read before the clock: a ring kept in between is in this answer,
         # or newer than its ``now`` and in the next one.
         kept = self._load()["rings"]
@@ -1325,7 +2144,9 @@ class CallStore:
         rings = [dict(ring) for ring in kept if since is None or ring["changed"] > since]
         return {"rings": rings, "now": now}
 
-    def _settle_rings(self, state: dict[str, Any], outcome: str, call_id: str | None = None) -> None:
+    def _settle_rings(
+        self, state: dict[str, Any], outcome: str, call_id: str | None = None
+    ) -> None:
         """Settles the rings still ringing (only ``call_id``'s, when named)."""
         now = self.clock()
         for ring in state["rings"]:
@@ -1335,7 +2156,9 @@ class CallStore:
 
     def next_due(self) -> float | None:
         """When the earliest hold over an ended job runs out, if any."""
-        holds = [watch["hold_until"] for watch in self._load()["watches"] if watch["pending"] is not None]
+        holds = [
+            watch["hold_until"] for watch in self._load()["watches"] if watch["pending"] is not None
+        ]
         return min(holds) if holds else None
 
     # --- Storage ------------------------------------------------------------
@@ -1354,7 +2177,7 @@ class CallStore:
         return _normalized(raw, self.clock())
 
     @contextmanager
-    def _locked(self) -> Iterator[dict[str, Any]]:
+    def _locked(self) -> Generator[dict[str, Any]]:
         """Load, let the caller change, then save: all under the file lock."""
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock_path = self.path.with_name(f".{self.path.name}.lock")
@@ -1368,7 +2191,9 @@ class CallStore:
                 self._save(after)
 
     def _save(self, encoded: str) -> None:
-        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        temporary = self.path.with_name(
+            f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
         # Private from the first byte: it holds job titles and session ids.
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -1378,12 +2203,28 @@ class CallStore:
         self.path.chmod(0o600)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _encoded(state: dict[str, Any]) -> str:
     return json.dumps(state, separators=(",", ":")) + "\n"
 
 
-def _new_watch(ids: list[str], now: float, *, title: str = "", origin: str = "conduit", reason: str = "",
-               asked: bool = False, hold_until: float = 0.0) -> dict[str, Any]:
+def _new_watch(
+    ids: list[str],
+    now: float,
+    *,
+    title: str = "",
+    origin: str = "conduit",
+    reason: str = "",
+    asked: bool = False,
+    hold_until: float = 0.0,
+) -> dict[str, Any]:
     return {
         "id": secrets.token_hex(12),
         "session_ids": ids,
@@ -1409,8 +2250,13 @@ def _allowed(settings: dict[str, Any], watch: dict[str, Any]) -> bool:
     return True
 
 
-def _decide(state: dict[str, Any], watch: dict[str, Any], outcome: str, now: float,
-            place_blocked: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
+def _decide(
+    state: dict[str, Any],
+    watch: dict[str, Any],
+    outcome: str,
+    now: float,
+    place_blocked: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any]:
     """Whether a consumed watch calls, within the user's settings and limits.
     A call counts against them once decided, even if its delivery later fails
     (the usual push goes out then): erring towards fewer calls, never more."""
@@ -1424,7 +2270,7 @@ def _decide(state: dict[str, Any], watch: dict[str, Any], outcome: str, now: flo
     if place_blocked is not None and (settings["avoid_places"] or settings["avoid_unknown_place"]):
         try:
             blocked = place_blocked(settings)
-        except Exception:  # noqa: BLE001 — a broken location store never stops a call
+        except Exception:
             blocked = False
         if blocked:
             # Not counted against the limits: nothing rang.
@@ -1446,7 +2292,9 @@ def _in_call(state: dict[str, Any], now: float) -> bool:
     that call run out moments apart once the phone has gone away. A call
     with no held watch (one a ringing call opened) is covered by presence
     alone."""
-    return any(watch["origin"] == "conduit" and watch["hold_until"] > now for watch in state["watches"])
+    return any(
+        watch["origin"] == "conduit" and watch["hold_until"] > now for watch in state["watches"]
+    )
 
 
 def _normalized(raw: Any, now: float) -> dict[str, Any]:
@@ -1454,7 +2302,7 @@ def _normalized(raw: Any, now: float) -> dict[str, Any]:
     dropped. Anything malformed reads as its default."""
     raw = raw if isinstance(raw, dict) else {}
     settings = dict(DEFAULT_SETTINGS)
-    stored = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
+    stored = _as_dict(raw.get("settings"))
     for key in BOOL_SETTINGS:
         if isinstance(stored.get(key), bool):
             settings[key] = stored[key]
@@ -1465,94 +2313,159 @@ def _normalized(raw: Any, now: float) -> dict[str, Any]:
     settings["rules"] = _rules(stored.get("rules")) or ""
     settings["avoid_places"] = _place_ids(stored.get("avoid_places")) or []
     watches = []
-    for watch in raw.get("watches") if isinstance(raw.get("watches"), list) else []:
+    for watch in _as_list(raw.get("watches")):
         try:
             if watch["expires_at"] > now and _WATCH_ID.match(str(watch["id"])):
                 origin = watch.get("origin") if watch.get("origin") in ORIGINS else "conduit"
                 pending = watch.get("pending")
                 kinds = ALERT_KINDS if origin == "alert" else OUTCOMES
-                if not (isinstance(pending, dict) and pending.get("outcome") in kinds
-                        and isinstance(pending.get("session_id"), str)):
+                if not (
+                    isinstance(pending, dict)
+                    and pending.get("outcome") in kinds
+                    and isinstance(pending.get("session_id"), str)
+                ):
                     pending = None
                 if origin == "alert" and pending is None:
                     continue
                 hold_until = watch.get("hold_until", 0.0)
-                watches.append({
-                    "id": str(watch["id"]),
-                    "session_ids": _session_ids(watch["session_ids"]),
-                    "title": _title(watch.get("title")),
-                    "created_at": float(watch["created_at"]),
-                    "expires_at": float(watch["expires_at"]),
-                    "hold_until": float(hold_until) if isinstance(hold_until, (int, float)) and not isinstance(hold_until, bool) else 0.0,
-                    "pending": {"outcome": pending["outcome"], "session_id": pending["session_id"]} if pending else None,
-                    "origin": origin,
-                    "reason": _reason(watch.get("reason")),
-                    "asked": watch.get("asked") is True,
-                })
+                watches.append(
+                    {
+                        "id": str(watch["id"]),
+                        "session_ids": _session_ids(watch["session_ids"]),
+                        "title": _title(watch.get("title")),
+                        "created_at": float(watch["created_at"]),
+                        "expires_at": float(watch["expires_at"]),
+                        "hold_until": float(hold_until)
+                        if isinstance(hold_until, (int, float)) and not isinstance(hold_until, bool)
+                        else 0.0,
+                        "pending": {
+                            "outcome": pending["outcome"],
+                            "session_id": pending["session_id"],
+                        }
+                        if pending
+                        else None,
+                        "origin": origin,
+                        "reason": _reason(watch.get("reason")),
+                        "asked": watch.get("asked") is True,
+                    }
+                )
         except (KeyError, TypeError, ValueError):
             continue
-    stored_history = raw.get("history") if isinstance(raw.get("history"), list) else []
-    history = sorted(float(at) for at in stored_history
-                     if isinstance(at, (int, float)) and not isinstance(at, bool) and now - at < DAY_S)
+    stored_history = _as_list(raw.get("history"))
+    history = sorted(
+        float(at)
+        for at in stored_history
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and now - at < DAY_S
+    )
     history = history[-MAX_HISTORY:]
     ends = []
-    for end in raw.get("ends") if isinstance(raw.get("ends"), list) else []:
-        if (isinstance(end, dict) and isinstance(end.get("session_id"), str) and end.get("outcome") in OUTCOMES
-                and isinstance(end.get("at"), (int, float)) and now - end["at"] < RECENT_END_TTL_S):
-            ends.append({"session_id": end["session_id"], "outcome": end["outcome"], "at": float(end["at"])})
+    for end in _as_list(raw.get("ends")):
+        if (
+            isinstance(end, dict)
+            and isinstance(end.get("session_id"), str)
+            and end.get("outcome") in OUTCOMES
+            and isinstance(end.get("at"), (int, float))
+            and now - end["at"] < RECENT_END_TTL_S
+        ):
+            ends.append(
+                {"session_id": end["session_id"], "outcome": end["outcome"], "at": float(end["at"])}
+            )
     seeded = []
-    for entry in raw.get("seeded") if isinstance(raw.get("seeded"), list) else []:
-        if (isinstance(entry, dict) and isinstance(entry.get("id"), str) and _WATCH_ID.match(entry["id"])
-                and isinstance(entry.get("status"), str) and isinstance(entry.get("at"), (int, float))
-                and not isinstance(entry.get("at"), bool) and now - entry["at"] < DAY_S):
+    for entry in _as_list(raw.get("seeded")):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and _WATCH_ID.match(entry["id"])
+            and isinstance(entry.get("status"), str)
+            and isinstance(entry.get("at"), (int, float))
+            and not isinstance(entry.get("at"), bool)
+            and now - entry["at"] < DAY_S
+        ):
             seeded.append({"id": entry["id"], "status": entry["status"], "at": float(entry["at"])})
     outcomes = []
-    for entry in raw.get("outcomes") if isinstance(raw.get("outcomes"), list) else []:
+    for entry in _as_list(raw.get("outcomes")):
         try:
             at = entry["at"]
-            if (isinstance(at, (int, float)) and not isinstance(at, bool) and now - at < OUTCOME_TTL_S
-                    and _WATCH_ID.match(str(entry["id"])) and entry["outcome"] in CALL_OUTCOMES):
-                outcomes.append({
-                    "id": str(entry["id"]),
-                    "session_ids": _session_ids(entry["session_ids"]),
-                    "outcome": entry["outcome"],
-                    "kind": entry.get("kind") if entry.get("kind") in CALL_KINDS else None,
-                    "title": _title(entry.get("title")),
-                    "reason": _reason(entry.get("reason")),
-                    "at": float(at),
-                })
+            if (
+                isinstance(at, (int, float))
+                and not isinstance(at, bool)
+                and now - at < OUTCOME_TTL_S
+                and _WATCH_ID.match(str(entry["id"]))
+                and entry["outcome"] in CALL_OUTCOMES
+            ):
+                outcomes.append(
+                    {
+                        "id": str(entry["id"]),
+                        "session_ids": _session_ids(entry["session_ids"]),
+                        "outcome": entry["outcome"],
+                        "kind": entry.get("kind") if entry.get("kind") in CALL_KINDS else None,
+                        "title": _title(entry.get("title")),
+                        "reason": _reason(entry.get("reason")),
+                        "at": float(at),
+                    }
+                )
         except (KeyError, TypeError, ValueError):
             continue
     told = []
-    for entry in raw.get("told") if isinstance(raw.get("told"), list) else []:
-        if (isinstance(entry, dict) and isinstance(entry.get("id"), str) and _WATCH_ID.fullmatch(entry["id"])
-                and isinstance(entry.get("at"), (int, float)) and not isinstance(entry.get("at"), bool)
-                and now - entry["at"] < OUTCOME_TTL_S):
+    for entry in _as_list(raw.get("told")):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and _WATCH_ID.fullmatch(entry["id"])
+            and isinstance(entry.get("at"), (int, float))
+            and not isinstance(entry.get("at"), bool)
+            and now - entry["at"] < OUTCOME_TTL_S
+        ):
             told.append({"id": entry["id"], "at": float(entry["at"])})
     computer = raw.get("computer_at", 0.0)
-    computer_at = float(computer) if isinstance(computer, (int, float)) and not isinstance(computer, bool) and computer <= now else 0.0
+    computer_at = (
+        float(computer)
+        if isinstance(computer, (int, float)) and not isinstance(computer, bool) and computer <= now
+        else 0.0
+    )
     presence = raw.get("presence_until", 0.0)
-    presence_until = float(presence) if isinstance(presence, (int, float)) and not isinstance(presence, bool) and presence > now else 0.0
+    presence_until = (
+        float(presence)
+        if isinstance(presence, (int, float)) and not isinstance(presence, bool) and presence > now
+        else 0.0
+    )
     waiting = []
-    for entry in raw.get("waiting") if isinstance(raw.get("waiting"), list) else []:
+    for entry in _as_list(raw.get("waiting")):
         kept = _waiting_entry(entry, now) if isinstance(entry, dict) else None
         if kept is not None:
             waiting.append(kept)
     delivered = []
-    for entry in raw.get("delivered") if isinstance(raw.get("delivered"), list) else []:
-        if (isinstance(entry, dict) and isinstance(entry.get("id"), str) and _WATCH_ID.match(entry["id"])
-                and entry.get("state") in DELIVERY_STATES and isinstance(entry.get("at"), (int, float))
-                and not isinstance(entry.get("at"), bool) and now - entry["at"] < DELIVERY_TTL_S):
+    for entry in _as_list(raw.get("delivered")):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and _WATCH_ID.match(entry["id"])
+            and entry.get("state") in DELIVERY_STATES
+            and isinstance(entry.get("at"), (int, float))
+            and not isinstance(entry.get("at"), bool)
+            and now - entry["at"] < DELIVERY_TTL_S
+        ):
             delivered.append({"id": entry["id"], "state": entry["state"], "at": float(entry["at"])})
     rings = []
-    for entry in raw.get("rings") if isinstance(raw.get("rings"), list) else []:
+    for entry in _as_list(raw.get("rings")):
         kept = _ring_entry(entry, now) if isinstance(entry, dict) else None
         if kept is not None:
             rings.append(kept)
-    return {"v": VERSION, "settings": settings, "watches": watches, "history": history,
-            "ends": ends[-MAX_RECENT_ENDS:], "seeded": seeded[-MAX_SEEDED:], "presence_until": presence_until,
-            "outcomes": outcomes[-MAX_OUTCOMES:], "told": told[-MAX_TOLD:], "waiting": _capped_waiting(waiting),
-            "delivered": delivered[-MAX_DELIVERED:], "rings": rings[-MAX_RINGS:], "computer_at": computer_at}
+    return {
+        "v": VERSION,
+        "settings": settings,
+        "watches": watches,
+        "history": history,
+        "ends": ends[-MAX_RECENT_ENDS:],
+        "seeded": seeded[-MAX_SEEDED:],
+        "presence_until": presence_until,
+        "outcomes": outcomes[-MAX_OUTCOMES:],
+        "told": told[-MAX_TOLD:],
+        "waiting": _capped_waiting(waiting),
+        "delivered": delivered[-MAX_DELIVERED:],
+        "rings": rings[-MAX_RINGS:],
+        "computer_at": computer_at,
+    }
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -1569,8 +2482,13 @@ def _ring_sessions(value: Any) -> list[str]:
 
 def _ring_entry(entry: dict[str, Any], now: float) -> dict[str, Any] | None:
     at = entry.get("at")
-    if (not isinstance(at, (int, float)) or isinstance(at, bool) or not 0 <= now - at < RING_TTL_S
-            or not isinstance(entry.get("id"), str) or not _WATCH_ID.match(entry["id"])):
+    if (
+        not isinstance(at, (int, float))
+        or isinstance(at, bool)
+        or not 0 <= now - at < RING_TTL_S
+        or not isinstance(entry.get("id"), str)
+        or not _WATCH_ID.match(entry["id"])
+    ):
         return None
     session_ids = _ring_sessions(entry.get("session_ids"))
     changed = entry.get("changed")
@@ -1585,7 +2503,9 @@ def _ring_entry(entry: dict[str, Any], now: float) -> dict[str, Any] | None:
         "body": _clip(entry.get("body"), 500),
         "at": float(at),
         "state": entry.get("state") if entry.get("state") in RING_STATES else "ringing",
-        "changed": float(changed) if isinstance(changed, (int, float)) and not isinstance(changed, bool) and changed >= at else float(at),
+        "changed": float(changed)
+        if isinstance(changed, (int, float)) and not isinstance(changed, bool) and changed >= at
+        else float(at),
     }
 
 
@@ -1608,7 +2528,9 @@ def _capped_waiting(waiting: list[dict[str, Any]]) -> list[dict[str, Any]]:
     over = len(waiting) - MAX_WAITING
     if over <= 0:
         return waiting
-    listed_only = [id(item) for item in waiting if not item["followed"] and not item.get("pushed")][:over]
+    listed_only = [id(item) for item in waiting if not item["followed"] and not item.get("pushed")][
+        :over
+    ]
     kept = [item for item in waiting if id(item) not in set(listed_only)]
     return kept[-MAX_WAITING:]
 
@@ -1629,11 +2551,15 @@ def _waiting_entry(raw: dict[str, Any], now: float) -> dict[str, Any] | None:
         kind = raw["kind"]
         if kind not in ALERT_KINDS or not _WATCH_ID.match(str(raw["id"])):
             return None
-        entry: dict[str, Any] = {"id": str(raw["id"]), "session_ids": _session_ids(raw["session_ids"]),
-                                 "kind": kind, "at": float(at),
-                                 # A wait kept before the list was kept only with alerts on.
-                                 "followed": raw.get("followed", True) is not False,
-                                 "title": _waiting_text(raw.get("title"), MAX_WAITING_TITLE_CHARS).replace("\n", " ")}
+        entry: dict[str, Any] = {
+            "id": str(raw["id"]),
+            "session_ids": _session_ids(raw["session_ids"]),
+            "kind": kind,
+            "at": float(at),
+            # A wait kept before the list was kept only with alerts on.
+            "followed": raw.get("followed", True) is not False,
+            "title": _waiting_text(raw.get("title"), MAX_WAITING_TITLE_CHARS).replace("\n", " "),
+        }
     except (KeyError, TypeError, ValueError):
         return None
     room = raw.get("room")
@@ -1649,36 +2575,50 @@ def _waiting_entry(raw: dict[str, Any], now: float) -> dict[str, Any] | None:
         # An answer is followed by its id: one without (a plugin before) reads as unanswered.
         choice = raw.get("choice") if answer_id else None
         sha = raw.get("command_sha")
-        entry.update({
-            "description": description,
-            "command": _waiting_text(raw.get("command"), MAX_WAITING_COMMAND_CHARS),
-            "command_sha": sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) else "",
-            "cut": raw.get("cut") is True,
-            # Its notification may answer it (issue 3548).
-            "pushed": raw.get("pushed") is True,
-            "choice": choice if choice in APPROVAL_CHOICES else None,
-            "reason": _waiting_text(raw.get("reason"), MAX_WAITING_ANSWER_CHARS),
-            "answer_id": answer_id if choice in APPROVAL_CHOICES else "",
-        })
+        entry.update(
+            {
+                "description": description,
+                "command": _waiting_text(raw.get("command"), MAX_WAITING_COMMAND_CHARS),
+                "command_sha": sha
+                if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
+                else "",
+                "cut": raw.get("cut") is True,
+                # Its notification may answer it (issue 3548).
+                "pushed": raw.get("pushed") is True,
+                "choice": choice if choice in APPROVAL_CHOICES else None,
+                "reason": _waiting_text(raw.get("reason"), MAX_WAITING_ANSWER_CHARS),
+                "answer_id": answer_id if choice in APPROVAL_CHOICES else "",
+            }
+        )
         return entry
     request_id = raw.get("request_id")
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id):
         return None
     questions = []
-    for item in raw.get("questions") if isinstance(raw.get("questions"), list) else []:
+    for item in _as_list(raw.get("questions")):
         if not isinstance(item, dict) or len(questions) >= MAX_WAITING_QUESTIONS:
             continue
         qid = item.get("qid")
         text = _waiting_text(item.get("question"), MAX_WAITING_TEXT_CHARS)
         if not isinstance(qid, str) or not qid or len(qid) > 128 or not text:
             continue
-        choices = [_waiting_text(choice, MAX_WAITING_CHOICE_CHARS) for choice in item.get("choices") or []
-                   if isinstance(choice, str) and choice.strip()][:MAX_WAITING_CHOICES]
+        choices = [
+            _waiting_text(choice, MAX_WAITING_CHOICE_CHARS)
+            for choice in item.get("choices") or []
+            if isinstance(choice, str) and choice.strip()
+        ][:MAX_WAITING_CHOICES]
         answer = item.get("answer")
-        questions.append({
-            "qid": qid, "question": text, "choices": choices, "multi_select": item.get("multi_select") is True,
-            "answer": answer[:MAX_WAITING_KEPT_ANSWER_CHARS] if isinstance(answer, str) else None,
-        })
+        questions.append(
+            {
+                "qid": qid,
+                "question": text,
+                "choices": choices,
+                "multi_select": item.get("multi_select") is True,
+                "answer": answer[:MAX_WAITING_KEPT_ANSWER_CHARS]
+                if isinstance(answer, str)
+                else None,
+            }
+        )
     if not questions:
         return None
     entry.update({"request_id": request_id, "questions": questions})
@@ -1691,26 +2631,46 @@ def _waiting_entry(raw: dict[str, Any], now: float) -> dict[str, Any] | None:
 def _waiting_decision(raw: Any, request_id: str) -> dict[str, Any] | None:
     """A question's card as its push carried it (events.sanitize_decision's
     shape, kept field by field), or None when it isn't this wait's."""
-    if not isinstance(raw, dict) or raw.get("kind") != "clarify" or raw.get("request_id") != request_id:
+    if (
+        not isinstance(raw, dict)
+        or raw.get("kind") != "clarify"
+        or raw.get("request_id") != request_id
+    ):
         return None
     question = raw.get("question")
     if not isinstance(question, str) or not question.strip():
         return None
 
     def labels(value: Any) -> list[str]:
-        return [label[:MAX_WAITING_CHOICE_CHARS] for label in value if isinstance(label, str) and label.strip()
-                ][:MAX_WAITING_CHOICES] if isinstance(value, list) else []
+        return (
+            [
+                label[:MAX_WAITING_CHOICE_CHARS]
+                for label in value
+                if isinstance(label, str) and label.strip()
+            ][:MAX_WAITING_CHOICES]
+            if isinstance(value, list)
+            else []
+        )
 
-    decision: dict[str, Any] = {"kind": "clarify", "request_id": request_id,
-                                "question": question[:MAX_WAITING_TEXT_CHARS]}
+    decision: dict[str, Any] = {
+        "kind": "clarify",
+        "request_id": request_id,
+        "question": question[:MAX_WAITING_TEXT_CHARS],
+    }
     if labels(raw.get("choices")):
         decision["choices"] = labels(raw.get("choices"))
     questions = []
-    for item in raw.get("questions") if isinstance(raw.get("questions"), list) else []:
+    for item in _as_list(raw.get("questions")):
         if not isinstance(item, dict) or len(questions) >= MAX_WAITING_QUESTIONS:
             continue
         qid, text = item.get("qid"), item.get("question")
-        if not isinstance(qid, str) or not qid or len(qid) > 128 or not isinstance(text, str) or not text.strip():
+        if (
+            not isinstance(qid, str)
+            or not qid
+            or len(qid) > 128
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
             continue
         entry: dict[str, Any] = {"qid": qid, "question": text[:MAX_WAITING_TEXT_CHARS]}
         if labels(item.get("choices")):
@@ -1724,17 +2684,26 @@ def _waiting_decision(raw: Any, request_id: str) -> dict[str, Any] | None:
 
 
 def _complete(item: dict[str, Any], request_id: str) -> bool:
-    return (item["kind"] == "question" and item["request_id"] == request_id and bool(item["questions"])
-            and all(entry["answer"] is not None for entry in item["questions"]))
+    return (
+        item["kind"] == "question"
+        and item["request_id"] == request_id
+        and bool(item["questions"])
+        and all(entry["answer"] is not None for entry in item["questions"])
+    )
 
 
 def _public_question(entry: dict[str, Any], index: int) -> dict[str, Any]:
-    return {"number": index + 1, "question": entry["question"], "choices": list(entry["choices"]),
-            "multi_select": entry["multi_select"], "answered": entry["answer"] is not None,
-            # Every question here has its qid, so each may go blank, as
-            # ClarifyActivity.mayLeaveBlank reads one Hermes named
-            # (hermes-conduit#3080); older Conduits read only a form's.
-            "may_leave_blank": True}
+    return {
+        "number": index + 1,
+        "question": entry["question"],
+        "choices": list(entry["choices"]),
+        "multi_select": entry["multi_select"],
+        "answered": entry["answer"] is not None,
+        # Every question here has its qid, so each may go blank, as
+        # ClarifyActivity.mayLeaveBlank reads one Hermes named
+        # (hermes-conduit#3080); older Conduits read only a form's.
+        "may_leave_blank": True,
+    }
 
 
 def _listed_waiting(item: dict[str, Any]) -> dict[str, Any]:
@@ -1745,22 +2714,37 @@ def _listed_waiting(item: dict[str, Any]) -> dict[str, Any]:
         summary, count = item["description"], 1
     else:
         summary, count = item["questions"][0]["question"], len(item["questions"])
-    return {"id": item["id"], "kind": item["kind"], "session_ids": list(item["session_ids"]),
-            "title": item["title"], "summary": " ".join(summary.split())[:MAX_WAITING_SUMMARY_CHARS],
-            "questions": count if item["kind"] == "question" else 0, "at": item["at"],
-            # A wait in a group room this Hermes hosts opens the room (hermes-conduit#2064).
-            **({"room": item["room"]} if item.get("room") else {}),
-            # A question's card, for a Conduit on screen to draw in its chat
-            # when Hermes drew none there (hermes-conduit#2556).
-            **({"decision": item["decision"]} if item.get("decision") else {})}
+    return {
+        "id": item["id"],
+        "kind": item["kind"],
+        "session_ids": list(item["session_ids"]),
+        "title": item["title"],
+        "summary": " ".join(summary.split())[:MAX_WAITING_SUMMARY_CHARS],
+        "questions": count if item["kind"] == "question" else 0,
+        "at": item["at"],
+        # A wait in a group room this Hermes hosts opens the room (hermes-conduit#2064).
+        **({"room": item["room"]} if item.get("room") else {}),
+        # A question's card, for a Conduit on screen to draw in its chat
+        # when Hermes drew none there (hermes-conduit#2556).
+        **({"decision": item["decision"]} if item.get("decision") else {}),
+    }
 
 
 def _public_waiting(item: dict[str, Any]) -> dict[str, Any]:
     if item["kind"] == "approval":
-        return {"kind": "approval", "description": item["description"], "command": item["command"],
-                "command_cut": item["cut"], "answered": item["choice"] is not None}
-    return {"kind": "question",
-            "questions": [_public_question(entry, index) for index, entry in enumerate(item["questions"])]}
+        return {
+            "kind": "approval",
+            "description": item["description"],
+            "command": item["command"],
+            "command_cut": item["cut"],
+            "answered": item["choice"] is not None,
+        }
+    return {
+        "kind": "question",
+        "questions": [
+            _public_question(entry, index) for index, entry in enumerate(item["questions"])
+        ],
+    }
 
 
 def _card_labels(choice: str) -> set[str]:
@@ -1780,9 +2764,11 @@ def _card_choices(item: dict[str, Any], entry: dict[str, Any]) -> list[str]:
     """The choices the wait's kept card (``decision``) showed for question
     ``entry``, in order: its batch's question with that qid, or a one-question
     card's own choices (up to 8 offered). Empty when no card is kept."""
-    card = item.get("decision") if isinstance(item.get("decision"), dict) else {}
-    batch = card.get("questions") if isinstance(card.get("questions"), list) else []
-    question = next((each for each in batch if isinstance(each, dict) and each.get("qid") == entry["qid"]), None)
+    card = _as_dict(item.get("decision"))
+    batch = _as_list(card.get("questions"))
+    question = next(
+        (each for each in batch if isinstance(each, dict) and each.get("qid") == entry["qid"]), None
+    )
     if question is None and not batch and len(item["questions"]) == 1:
         # A one-question card cleans every choice before it keeps 8, so past 8 a dropped one pulls
         # in the next and the card no longer stands in the store's places: none to map by.
@@ -1790,7 +2776,11 @@ def _card_choices(item: dict[str, Any], entry: dict[str, Any]) -> list[str]:
             return []
         question = card
     choices = question.get("choices") if isinstance(question, dict) else None
-    return [choice for choice in choices if isinstance(choice, str)] if isinstance(choices, list) else []
+    return (
+        [choice for choice in choices if isinstance(choice, str)]
+        if isinstance(choices, list)
+        else []
+    )
 
 
 def map_answer(answer: str, choices: list[str], multi_select: bool) -> tuple[str, list[str]]:
@@ -1830,18 +2820,19 @@ def is_skip(answer: Any) -> bool:
     if not words or len(words) > SKIP_MAX_WORDS or any(word not in _SKIP_KNOWN for word in words):
         return False
     return any(word in _SKIP_WORDS for word in words) or (
-        any(word in _BLANK_WORDS for word in words) and any(word in _LEAVE_WORDS for word in words))
+        any(word in _BLANK_WORDS for word in words) and any(word in _LEAVE_WORDS for word in words)
+    )
 
 
 def _cjk_skip(text: str) -> bool:
     # Leads go one at a time, the longest first: "这个问题" before "这个".
     while text:
-        if any(text.startswith(word) and _only_cjk_tails(text[len(word):]) for word in _CJK_SKIP):
+        if any(text.startswith(word) and _only_cjk_tails(text[len(word) :]) for word in _CJK_SKIP):
             return True
         lead = next((lead for lead in _CJK_SKIP_LEADS_LONGEST_FIRST if text.startswith(lead)), None)
         if lead is None:
             return False
-        text = text[len(lead):]
+        text = text[len(lead) :]
     return False
 
 
@@ -1850,7 +2841,7 @@ def _only_cjk_tails(text: str) -> bool:
         tail = next((tail for tail in _CJK_SKIP_TAILS_LONGEST_FIRST if text.startswith(tail)), None)
         if tail is None:
             return False
-        text = text[len(tail):]
+        text = text[len(tail) :]
     return True
 
 
@@ -1870,7 +2861,9 @@ def names_one_choice(text: str, choices: list[str]) -> bool:
     Conduit's own is HermesCallWaiting.namesOneChoice: the two move
     together."""
     said = _words(text)
-    return bool(said) and [_words(_without_recommended(choice)) for choice in choices].count(said) == 1
+    return (
+        bool(said) and [_words(_without_recommended(choice)) for choice in choices].count(said) == 1
+    )
 
 
 def _picked_choices(text: str, choices: list[str], multi_select: bool) -> list[int]:
@@ -1885,17 +2878,28 @@ def _picked_choices(text: str, choices: list[str], multi_select: bool) -> list[i
     if any(word in _NEGATIONS for word in said):
         return []
     if any(word.startswith("recommend") or word == "suggested" for word in said):
-        marked = [index for index, choice in enumerate(choices) if choice.strip().lower().endswith(RECOMMENDED_LABEL.lower())]
+        marked = [
+            index
+            for index, choice in enumerate(choices)
+            if choice.strip().lower().endswith(RECOMMENDED_LABEL.lower())
+        ]
         if len(marked) == 1:
             return marked
     # Numbers, when the words are only numbers and the words around them;
     # "one" after another word ("the second one") stands for a choice.
-    counted = [index for index, word in enumerate(said)
-               if word != "one" or index == 0 or said[index - 1] in _ONE_LEADS]
-    numbers = [_NUMBER_WORDS.get(said[index]) or (int(said[index]) if said[index].isdecimal() else None)
-               for index in counted]
+    counted = [
+        index
+        for index, word in enumerate(said)
+        if word != "one" or index == 0 or said[index - 1] in _ONE_LEADS
+    ]
+    numbers = [
+        _NUMBER_WORDS.get(said[index]) or (int(said[index]) if said[index].isdecimal() else None)
+        for index in counted
+    ]
     numbers = [number for number in numbers if number is not None]
-    filler = all(word in _NUMBER_WORDS or word.isdecimal() or word in _NUMBER_FILLER for word in said)
+    filler = all(
+        word in _NUMBER_WORDS or word.isdecimal() or word in _NUMBER_FILLER for word in said
+    )
     if filler and numbers:
         seen = list(dict.fromkeys(numbers))
         if not all(1 <= number <= len(choices) for number in seen):
@@ -1904,15 +2908,24 @@ def _picked_choices(text: str, choices: list[str], multi_select: bool) -> list[i
             return []
         return [number - 1 for number in seen]
     # A label said within a few more words ("staging, please").
-    contained = [index for index, label in enumerate(labels)
-                 if label and len(" ".join(label)) >= 3 and len(said) <= len(label) + 4 and _contains(said, label)]
+    contained = [
+        index
+        for index, label in enumerate(labels)
+        if label
+        and len(" ".join(label)) >= 3
+        and len(said) <= len(label) + 4
+        and _contains(said, label)
+    ]
     if len(contained) == 1 or (multi_select and contained):
         return contained
     return []
 
 
 def _contains(words: list[str], part: list[str]) -> bool:
-    return any(words[start:start + len(part)] == part for start in range(len(words) - len(part) + 1))
+    return any(
+        words[start : start + len(part)] == part for start in range(len(words) - len(part) + 1)
+    )
+
 
 def _session_ids(value: Any) -> list[str]:
     if not isinstance(value, list):
@@ -1960,7 +2973,9 @@ def _rules(value: Any) -> str | None:
     characters dropped. None when ``value`` isn't text or is too long."""
     if not isinstance(value, str):
         return None
-    lines = ("".join(char for char in line if char.isprintable()).strip() for line in value.splitlines())
+    lines = (
+        "".join(char for char in line if char.isprintable()).strip() for line in value.splitlines()
+    )
     text = "\n".join(line for line in lines if line)
     return text if len(text) <= MAX_RULES_CHARS else None
 
@@ -1975,7 +2990,7 @@ def _place_ids(value: Any) -> list[str] | None:
 
 
 @contextmanager
-def _exclusive(handle: Any) -> Iterator[None]:
+def _exclusive(handle: Any) -> Generator[None]:
     # The same locking as client.state_file_lock: flock where there is one,
     # a first-byte lock on Windows.
     if fcntl is not None:
