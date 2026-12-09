@@ -17,7 +17,6 @@ INSTALL_GUARDS: tuple[str, ...] = (
     "hidden_silence",
     "helper_holds",
     "helper_routes",
-    "cron_recovery_scope",
     "forks",
     "bot_chat_desktop",
     "memory_scan",
@@ -34,7 +33,6 @@ UNLOAD_GUARDS_BEFORE_ROOM_RULES: tuple[str, ...] = (
     "hidden_silence",
     "helper_holds",
     "helper_routes",
-    "cron_recovery_scope",
 )
 
 UNLOAD_GUARDS_AFTER_ROOM_RULES: tuple[str, ...] = (
