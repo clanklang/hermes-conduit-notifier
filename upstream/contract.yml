@@ -98,9 +98,8 @@ watch_paths:
   # (principal_subject), both loaded with importlib.
   - gateway/hosted_rooms_gateway_import.py
   - gateway/owner_identity.py
-  # cron_recovery_scope.py runs reconcile_pending inside cron.scheduler._fire_secret_scope, both loaded with importlib.
+  # upstream/test_cron_recovery_scope.py checks reconcile_pending books a recovered run in its profile's secret scope (Hermes 7958eb8589).
   - cron/scheduler_authority.py
-  - cron/scheduler.py
   # helper_holds.py wraps _emit_feasibility_notice and rewords its no-provider warning, loaded with importlib.
   - agent/conversation_compression.py
   # Conduit for desktop's shared browser answers Hermes' in-app browser tools (desktop_preview,
@@ -534,16 +533,6 @@ notes:
     grok-4.7 to agent.model_metadata._GROK_EFFORT_CAPABLE_PREFIXES, which grok_supports_reasoning_effort
     reads per call. upstream/test_helper_routes.py checks Hermes' own behavior (two known failures) and
     the guards on the real modules.
-  cron recovery scope: >-
-    A cron run whose process ended before it booked the run is picked up on every scheduler tick
-    by cron.scheduler_authority.reconcile_pending, which saves and delivers its result with no
-    profile secret scope; an ordinary run delivers inside cron.scheduler._fire_secret_scope. On a
-    multiplexing gateway the delivery's first secret read (a home channel's MATRIX_HOME_ROOM for a
-    job delivered to its origin with none) raises UnscopedSecretError and the receipt is deferred
-    every minute for good. cron_recovery_scope wraps reconcile_pending, reached by name through its
-    module (scheduler_tick imports it at call time), inside _fire_secret_scope.
-    upstream/test_cron_recovery_scope.py runs one recovery in a home of its own: Hermes' own is a
-    known failure, the guard books it.
   memory provider discovery: >-
     Hermes lists memory providers (plugins.memory.discover_memory_providers) on every dashboard
     plugins hub build, and parses each top-level module of a plugin folder whose __init__.py
@@ -659,12 +648,6 @@ known_failures:
     upstream: gateway/response_filters.py silence_allowed lets a bare marker through only on a machinery display kind or reply_expected=False, and a client may set only hidden
     since: v0.23.5
     workaround: hidden_silence.py lets a hidden turn's silence through Hermes' rule
-  - test: test_hermes_delivers_a_recovered_cron_run_inside_its_profile
-    signature: recovered run unscoped
-    issue: kaishi00/hermes-conduit-notifier (cron_recovery_scope, 2026-11-29)
-    upstream: cron/scheduler_authority.py reconcile_pending saves and delivers a recovered run's result with no profile secret scope (an ordinary run delivers inside cron/scheduler.py _fire_secret_scope), so on a multiplexing gateway a home-channel lookup raises UnscopedSecretError and the receipt is deferred on every tick for good
-    since: v0.23.5
-    workaround: cron_recovery_scope.py runs reconcile_pending inside _fire_secret_scope
   - test: test_hermes_leaves_a_fallback_the_deadline_stopped_off_hold
     signature: spent deadline held
     issue: kaishi00/hermes-conduit-notifier (helper_holds, 2026-11-27)
